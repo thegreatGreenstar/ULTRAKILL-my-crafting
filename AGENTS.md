@@ -16,6 +16,8 @@ The project is in the documentation phase. No mod code exists yet.
 - **Ask about design with lettered options.** For a decision that is costly to reverse, write "For the maintainer: (a) ... (b) ..." and record the answer in the document or commit.
 - **Every fix needs a test that fails without it.** When code exists, add or extend a test first where practical.
 - **Name what does not work.** A silent failure or a faked result is a bug. Report what you could not run or verify.
+- **Build it right the first time.** When a choice is expensive to reverse (an API shape, a protocol field, a logging or threading model), take the correct design now even if it is more work, and check it with a probe or a test before more code depends on it. A shortcut that must be rebuilt later costs more than the first correct version.
+- **Log through levels, not prints.** Mod code uses the `log` crate macros with the mod's own target, never `println!` or `eprintln!`. `error!` and `warn!` are for failures and degraded fallbacks, `info!` for lifecycle changes, `debug!` for per-event detail and `trace!` for per-frame internals. Nothing above `trace!` in a per-frame or per-tick path, and a repeating line is logged once or rate-limited. Horizon caps the level at `info!` today, so write `debug!` and `trace!` as if they will run.
 
 ## Where things are
 

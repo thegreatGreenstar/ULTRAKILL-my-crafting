@@ -64,6 +64,20 @@ Method names were checked in the API crate. Several hook comments still say `nat
 
 `quad` has no texture coordinates. A textured picture is drawn with `sprite` and a dynamic texture.
 
+The texture probe measured the two GUI routes on Linux. `DrawContext::sprite` drew a 64x64 dynamic image in `gui_render_post` (returned true) and in `screen_render_post` of a screen opened with `mod_screen_open` (also true). With `render_frame` returning `Flow::Cancel` for `gui_only`, the screen still drew and the world did not. The camera-space route was not exercised: `block_screen_effect_draw` is the only hook that carries a `CameraDrawContext`, and it did not fire in the probe runs, which had no fire, water or block effect.
+
+The same probe at several window sizes and GUI scales shows that the layout follows `DrawContext::size()` and nothing else. The window was 2x-scaled, so the framebuffer is twice the asked size, capped by the output's work area.
+
+| Asked window | Framebuffer | GUI scale | Drawable | Image rect | Marker rect |
+| --- | --- | --- | --- | --- | --- |
+| 1280x720 | 2560x1440 | 6 (auto) | 427x240 | [3, 3, 60, 60] | [394, 207, 30, 30] |
+| 1920x1080 | 3840x2104 | 8 (auto) | 480x263 | [3.3, 3.3, 65.8, 65.8] | [443.8, 226.8, 32.9, 32.9] |
+| 1280x720 | 2560x1440 | 1 | 2560x1440 | [18, 18, 360, 360] | [2362, 1242, 180, 180] |
+| 1280x720 | 2560x1440 | 2 | 1280x720 | [9, 9, 180, 180] | [1181, 621, 90, 90] |
+| 1280x720 | 2560x1440 | 4 | 640x360 | [4.5, 4.5, 90, 90] | [590.5, 310.5, 45, 45] |
+
+Every rect keeps the same share of the drawable: the image side is a quarter of the short side, the marker side an eighth, and the border a 160th. The GUI size is the framebuffer divided by the GUI scale, rounded up. In physical pixels the image stays a quarter of the short side at every GUI scale, so a picture drawn this way keeps its place on the window instead of being tied to one resolution.
+
 WGSL render pipelines (`register_render_pipelines`, `assets/<ns>/shaders/pipeline/<path>.wgsl`) draw only as world quads through `pipeline_quads` in `render_level_stage` or `submit_custom_geometry`. Their only texture is a block or item atlas sprite, not a dynamic texture. They are not a route for a full-screen frame [HORIZON-API].
 
 ## Dynamic textures and limits
@@ -72,7 +86,9 @@ WGSL render pipelines (`register_render_pipelines`, `assets/<ns>/shaders/pipelin
 
 * Creating, updating and freeing need `&mut dyn ClientHost`, so call them from `client_tick_post` or another `&mut` host hook, not from a draw hook.
 * A draw hook receives `&dyn ClientHost`, so it can only draw textures created earlier.
-* Limits: longest side 1024 pixels (`TooLarge`), 4 MiB of pixels per mod (`OverBudget`), 1024 images. A 1024x1024 RGBA image fills the whole 4 MiB budget.
+* Limits, from the API and measured in the probe: longest side 1024 pixels (`TooLarge` at 1025), 4 MiB of pixels per mod (a 1024x1024 image exactly fills it and the next 1x1 is `OverBudget`), and 1024 images (the 1025th 1x1 is `OverBudget`). A 64x64 image leaves `images=1023 bytes=4177920`.
+* The page is 2112x1056 texels, two halves of 1056x1056, one per mod. The page can refuse an image before the byte budget does: 528 images of 1x1024 fill a half and the 529th is `NoSlot`, with `bytes=2031616` of the byte budget still free.
+* Cost: a 1024x576 update, a 16:9 frame, took 50 to 60 microseconds after warm-up in a debug build on the development machine, and a GUI sprite draw 2 to 3 microseconds. This is CPU-side copy and upload time, not a GPU frame time.
 * A 1920x1080 RGBA frame is 8.3 MB and cannot be held at once. 1024x576 RGBA is 2.36 MB and fits in one texture. Downscaling ULTRAKILL's output or tiling are the options.
 * Every update copies and uploads the pixels.
 * `ClientHost::mod_image(width, height, rgba)` is one shared 1024 pixel slot for all mods, drawn with `native_sprite`.
@@ -80,7 +96,7 @@ WGSL render pipelines (`register_render_pipelines`, `assets/<ns>/shaders/pipelin
 ## Screens and world render
 
 * `mod_screen_open(&mut self, mod_id: &str) -> bool` opens a screen of the mod over the world. The mouse is freed, Escape closes it, and a single-player game is not paused. It is refused on the title screen, in a book, sign or dialog, while loading, and off the window's own client. Draw it in `screen_render_post` after checking `ClientHost::mod_screen()`. Input uses the `screen_*` hooks. Related calls: `mod_screen_close`, `mod_screen_open_over_menu`, `mod_screen_grab_pointer(mod_id, grab)`, `mod_screen_mouse_motion(mod_id) -> Option<[f64; 2]>` in raw device units [HORIZON-API].
-* `render_frame` with contract `cancel` and output `gui_only`: returning `Flow::Cancel` presents only the normal HUD and screens over black, and world, camera extraction and hand render hooks do not run. This can put a black backdrop behind a mod screen.
+* `render_frame` with contract `cancel` and output `gui_only`: returning `Flow::Cancel` presents only the normal HUD and screens over black, and world, camera extraction and hand render hooks do not run. This can put a black backdrop behind a mod screen. The texture probe confirmed it: with the mod screen open, the cancel took effect, the world was not drawn, and `screen_render_post` still drew the dynamic texture.
 * `render_level_stage` stages AfterSky, AfterOpaqueBlocks, AfterTranslucentBlocks, AfterWeather and AfterLevel accept only lines, quads and pipeline quads, 4096 quads per view. There is no arbitrary-pixel world pass and no post-processing hook.
 * `render_frame_pre`, `render_frame_post` and `world_views` exist around and beside the normal frame [HORIZON-API].
 
@@ -150,6 +166,7 @@ Separately, the game has a local control socket for AI agents described in `docs
 * API reference: `cargo doc -p horizon-mod-api --no-deps`. Event structs and `ClientHost` are generated at build time by `crates/horizon-mod-api/build.rs`.
 * Examples in the repository: `crates/horizon-mod-host/examples/native_gui_overlay_probe.rs` uses `camera_pose`, `render_gui_post`, `screen_render_post`, `gui_render_post` and `fill`. `native_waypoints.rs` uses `client_tick_post` with a `Mutex` and `render_level_stage`. `wind_burst_hook_probe.rs` was not read in the first pass.
 * In-repo probe without the launcher: `cargo run -p horizon-mod-host --example native_gui_overlay_probe -- --resources PATH --world OverlayProbe --creative --world-frames 120`. Build the checkout first [HORIZON-MOD].
+* Texture probe: `cargo run -p horizon-mod-host --example native_texture_probe -- --resources PATH --world TextureProbe --creative --test-terrain --frames 240 --game-dir SCRATCH --home SCRATCH`. Set `TEXTURE_PROBE_SCENARIO=slots` for the page slot cap alone, or `draw` to skip the limit cases. The probe source is `probes/native-runtime/src/texture.rs`.
 
 ## Distribution
 
@@ -159,8 +176,8 @@ Separately, the game has a local control socket for AI agents described in `docs
 
 ## Unknowns to verify
 
-* Whether a dynamic texture drawn through `sprite` in `screen_render_post` and `gui_render_post` works as expected and what the real budget constants are. *(unverified)*
-* Whether `CameraDrawContext::sprite` can draw a dynamic texture. *(unverified)*
+* Whether `CameraDrawContext::sprite` can ever resolve a dynamic texture at runtime. Its doc comment says it takes the game's 2D atlas, and the probe could not trigger `block_screen_effect_draw` without a fire, water or block effect. *(unverified)*
+* Whether the texture probe behaves the same when loaded as a launcher-built native mod. The launcher installed here is 0.2.109, which refuses the Dec 13 SDK (`calls.json: unknown asset kind "calls"`), so the probe ran through the in-repo host example and the mod crate was checked against the pinned SDK source instead.
 * Exact event struct fields from the generated API, including `GuiRenderPostEvent.batch`, `focused` and `gui_hidden`, and the mod key mapping registration shape. *(unverified)*
 * Whether `player_turn` fires while a mod screen is open. *(unverified)*
 * How to render a full-window picture within the 1024 pixel and 4 MiB dynamic texture limits. See [docs/design.md](design.md).
