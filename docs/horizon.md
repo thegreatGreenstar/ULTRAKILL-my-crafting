@@ -129,19 +129,19 @@ Hooks take `&self` and must be `Send + Sync`. Mutable state goes in a `Mutex` or
 
 Horizon documents no host API to spawn a process or open a raw socket. Native code is unsandboxed with the player's rights [HORIZON-TRUST], so the probe used standard Rust `std::thread`, `std::net::TcpListener` and `TcpStream`, and `std::process::Command`.
 
-Proven at commit dd042ad on Linux x86-64 on 2026-12-15, in the `client_setup` hook of a native mod probe. The log:
+Proven at commit dd042ad on Linux x86-64 on 2026-12-15, in the `client_setup` hook of the `ukmc_runtime_probe` native mod. The game's native loader opened `libukmc_runtime_probe.so`, listed in `native-mods.json` with its SHA-256 and build identity, and read the source package from `horizon-native-mods/ukmc_runtime_probe/`. The log:
 
 ```text
-OS_PROBE start pid=220649
+OS_PROBE start pid=269323
 OS_PROBE child: /bin/echo exit=Some(0) stdout="horizon-os-probe-child"
-OS_PROBE socket: listening on 127.0.0.1:43997
+OS_PROBE socket: listening on 127.0.0.1:35799
 OS_PROBE thread: worker started name=Some("os-probe-worker")
 OS_PROBE socket: client sent=true received=true reply="pong"
-OS_PROBE thread: worker reported accepted 127.0.0.1:47288 read "ping"
+OS_PROBE thread: worker reported accepted 127.0.0.1:43292 read "ping"
 OS_PROBE result thread=ok socket=ok child=ok
 ```
 
-The probe source is `probes/native-runtime/`. Threads, loopback sockets and child processes work inside a native mod on Linux. Horizon still documents no host API for them, so a mod uses the operating system directly and the permissions are the process's own.
+The same probe code also ran through the in-repo host example with the same result. The probe source is `probes/native-runtime/`. The package for this proof was assembled by hand from the pinned API source, not by the launcher. Threads, loopback sockets and child processes work inside a native mod on Linux. Horizon still documents no host API for them, so a mod uses the operating system directly and the permissions are the process's own.
 
 Separately, the game has a local control socket for AI agents described in `docs/agent-control.md` [HORIZON]. It is not a mod API and is not part of this design.
 
