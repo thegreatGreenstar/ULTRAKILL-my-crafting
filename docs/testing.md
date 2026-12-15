@@ -20,6 +20,8 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 python3 tools/ci/check_docs.py --strict
 ```
 
+The GitHub Actions workflow `.github/workflows/docs.yml` runs both checks on every push to `main` and every pull request. The repository uses the SHA-256 object format, so the checkout step sets `GIT_DEFAULT_HASH: sha256`. Without it, `actions/checkout` initializes a SHA-1 repository and cannot fetch from GitHub. `tests/test_workflows.py` guards that setting.
+
 `tools/ci/check_docs.py` checks:
 
 * required root files exist,
