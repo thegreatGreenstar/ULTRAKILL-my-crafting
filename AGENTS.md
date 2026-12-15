@@ -53,7 +53,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 python3 tools/ci/check_docs.py --strict
 ```
 
-When code lands, add its build, test and lint commands here.
+When code lands, add its build, test and lint commands here. The native runtime probe builds against the pinned Horizon SDK; its check and run are recorded in [docs/testing.md](docs/testing.md#test-levels) and [docs/horizon.md](docs/horizon.md#processes-and-sockets).
 
 ## Skills
 

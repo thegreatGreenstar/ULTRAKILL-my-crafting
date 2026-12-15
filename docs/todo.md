@@ -31,7 +31,6 @@ Parent: [Research: prove Horizon native-mod capabilities and pin the API (#2)](h
 
 | Issue | What it proves |
 | --- | --- |
-| [#3](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/3) | Native mod can spawn threads, loopback sockets and a child process on Linux |
 | [#4](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/4) | Dynamic texture upload, limits and overlay drawing routes |
 | [#5](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/5) | Input capture, pointer grab, mod key mappings and generated API fields |
 

@@ -27,14 +27,15 @@ Native mods are Rust crates that implement Horizon's `Hooks` trait and run unsan
 
 ## What it gives today
 
-Nothing is implemented. The repository contains:
+The game mod is not implemented. The repository contains:
 
 * research notes on Horizon and UKPassthrough ([docs/horizon.md](horizon.md), [docs/upstream.md](upstream.md)),
 * a direction and design that separate what is agreed from what is still open ([docs/direction.md](direction.md), [docs/design.md](design.md)),
 * documentation and quality checks that run in CI,
-* agent skills for documentation, citations, direction, quality and lessons.
+* agent skills for documentation, citations, direction, quality and lessons,
+* a native runtime probe in `probes/native-runtime/` that proves a worker thread, loopback sockets and a child process work inside a native Horizon mod on Linux ([docs/horizon.md](horizon.md#processes-and-sockets)).
 
-No mod code has been written. The first milestone is a minimal native mod that builds, loads in Horizon, and proves that local sockets and a child process work from inside a native mod.
+The rest of the mod is still to come.
 
 ## What it does not do
 

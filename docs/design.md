@@ -144,7 +144,7 @@ Native Horizon mods and the companion plugin run with the user's rights [HORIZON
 
 ## Threading
 
-Horizon hooks take `&self` and must be `Send + Sync`. State goes behind a `Mutex` or atomics. Render hooks run on the render thread, tick hooks on the game thread. Link I/O runs on worker threads and publishes snapshots that `client_tick_post` and `gui_render_post` read. No Horizon client example uses threads or sockets yet, so this needs a runtime proof [HORIZON-API].
+Horizon hooks take `&self` and must be `Send + Sync`. State goes behind a `Mutex` or atomics. Render hooks run on the render thread, tick hooks on the game thread. Link I/O runs on worker threads and publishes snapshots that `client_tick_post` and `gui_render_post` read. A probe at commit dd042ad proved a worker thread, a loopback TCP connection and a child process inside a native mod on Linux, so the worker-thread pattern has a runtime proof [HORIZON-API]. The details are in [docs/horizon.md](horizon.md#processes-and-sockets).
 
 ## Decisions log
 
@@ -154,10 +154,10 @@ Horizon hooks take `&self` and must be `Send + Sync`. State goes behind a `Mutex
 | 2026-12-15 | Licence is MIT | Same as UKPassthrough [UKP], compatible with reuse, and keeps the Horizon API as an LGPL dependency |
 | 2026-12-15 | Keep the two-process design | Keeps the real game and its content out of the mod and the repository |
 | 2026-12-15 | On Linux, Horizon runs native and ULTRAKILL runs under Proton | Removes the Wine-prefix boundary that broke upstream's picture path [UKP-15], [UKP-49] |
+| 2026-12-15 | Native code may use threads, loopback sockets and child processes | A probe at Horizon commit dd042ad proved all three on Linux; Horizon documents no host API for them and native code is unsandboxed (docs/horizon.md) |
 
 ## Open questions
 
-* Does a native mod successfully create threads, spawn a child process and open a loopback socket at runtime?
 * Which picture route wins: `gui_render_post` full-screen overlay, or `mod_screen_open` with `render_frame` cancel and `screen_render_post`?
 * Frame size route: 1024x576 upscaled, downscale before upload, or tiles. See the options in [Picture path on Horizon](#picture-path-on-horizon).
 * How does the mod give ULTRAKILL full mouse and keyboard control in-world without losing Escape and inventory access? Register mod key mappings and test the cancel hooks.
