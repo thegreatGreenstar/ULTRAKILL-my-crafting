@@ -28,4 +28,13 @@ the log comes from the same code the mod ships.
 ## Run
 
 The mod is built against the Horizon build its manifest pins. The runtime proof and
-its log are recorded in [docs/horizon.md](../../docs/horizon.md).
+its log are recorded in [docs/horizon.md](../../docs/horizon.md#processes-and-sockets).
+
+The proof ran the in-repo host example, which includes `src/probe.rs`, from a
+Horizon checkout at the pinned commit with prepared 26.3 resources:
+
+```sh
+cargo run -p horizon-mod-host --example native_os_probe -- \
+  --resources <prepared> --world OsProbe --creative --frames 5 \
+  --game-dir <scratch> --home <scratch>
+```
