@@ -12,11 +12,14 @@
 * [Transport and protocol](#transport-and-protocol)
 * [Settings and switching](#settings-and-switching)
 * [Security and trust](#security-and-trust)
+* [Logging and debugability](#logging-and-debugability)
 * [Threading](#threading)
 * [Decisions log](#decisions-log)
 * [Open questions](#open-questions)
 
 The project is in the documentation phase. This page records the intended architecture, the facts behind it and the choices still open. Everything marked proposed is not built. Horizon API details live in [docs/horizon.md](horizon.md), Linux details in [docs/linux.md](linux.md), and the upstream reference in [docs/upstream.md](upstream.md).
+
+Changes follow one rule: do it right the first time. Where a choice is expensive to reverse, such as a protocol field, a host API shape or the logging model, take the correct design up front and check it with a probe or a test before more code depends on it. A shortcut that has to be rebuilt later costs more than the first correct version.
 
 ## Shape of the system
 
@@ -143,6 +146,29 @@ Our direction:
 ## Security and trust
 
 Native Horizon mods and the companion plugin run with the user's rights [HORIZON-TRUST]. The link binds only loopback, checks its protocol version, caps message sizes and treats incoming data as untrusted. The mod never bundles or downloads game files.
+
+## Logging and debugability
+
+The mod logs through the Rust `log` facade, as Horizon mods do, and never through `println!` or `eprintln!`. Horizon writes mod records to `logs/latest.log` with the target in front of the message, so every line names its source. Our targets stay under one namespace, `ukmc_runtime_probe` in the probe and `ultrakill` in the game mod, so a reader can tell our lines from Horizon's.
+
+Levels are chosen so a normal run is quiet and a bug hunt is cheap:
+
+| Level | Use |
+| --- | --- |
+| `error!` | The link or a core system cannot continue. A player-visible failure. |
+| `warn!` | Something was refused or degraded and a fallback is in use. |
+| `info!` | Lifecycle and state changes: link connected, frame route chosen, profile loaded. |
+| `debug!` | One line per event worth reconstructing: packet summaries, upload results, spawn decisions. |
+| `trace!` | Per-frame or per-packet internals, only while chasing a specific bug. |
+
+Rules for hot paths:
+
+* Nothing above `trace!` in a per-frame draw or per-tick path, and no `info!` there at all. A line that must stay is gated by a cached check.
+* Log once per state change, not once per frame. Rate-limit anything that can repeat, and count what was dropped.
+* Log the numbers that decide a question (size, budget, duration, error) instead of a narrative.
+* Never log credentials, tokens, clipboard or chat text, and prefer a relative path to one with the user name.
+
+Horizon caps the level at `info!` today and has no per-mod filter. `debug!` and `trace!` calls are written to be correct when the cap lifts, and the macros skip their argument formatting while the level is off, so they cost nothing now. The cap is a platform fact, not a reason to skip the levels. A probe that must show detail runs at the level it can and says so in its log.
 
 ## Threading
 

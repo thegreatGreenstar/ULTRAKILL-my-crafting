@@ -38,6 +38,8 @@ On Linux:
 
 That removes the `kernel32` failure at the source. The picture path, input path and focus handling move into our own protocol and plugin code instead of Win32 shared memory [UKP-49], [UKP-15].
 
+The display target is Wayland's base protocol, not one compositor. KDE Plasma and COSMIC are supported desktops. GNOME is not a target: nothing is done to break it, but nothing is done to support it either. The mod draws through Horizon's GUI API in GUI pixels and does not speak a compositor protocol itself, so a compositor-neutral target is the default rather than extra work. Automated runs use a headless Wayland compositor where one is installed, recorded in [docs/testing.md](testing.md).
+
 ## The ULTRAKILL plugin
 
 A scan of the 0.2.0 plugin sources under `uk/` found only three C# files with Win32 P/Invoke [UKP]:
