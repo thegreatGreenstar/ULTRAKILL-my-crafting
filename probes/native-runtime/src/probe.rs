@@ -30,7 +30,10 @@ fn state(worked: bool) -> &'static str {
 }
 
 fn probe_child() -> bool {
-    match Command::new("/bin/echo").arg("horizon-os-probe-child").output() {
+    match Command::new("/bin/echo")
+        .arg("horizon-os-probe-child")
+        .output()
+    {
         Ok(output) => {
             let stdout = String::from_utf8_lossy(&output.stdout);
             eprintln!(

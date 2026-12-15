@@ -51,7 +51,7 @@ Planned hook and host use, checked against the pinned API crate [HORIZON-API]:
 | Start and stop the link | `client_setup`, `client_stopping` | Proposed |
 | Poll snapshots and upload textures | `client_tick_post` with `&mut dyn ClientHost` | Proposed |
 | Draw HUD, meters, crosshair | `gui_render_post` with `DrawContext::fill`, `text`, `sprite`, `quad` | Proposed |
-| Full-window picture | `gui_render_post` overlay, or `mod_screen_open` with `screen_render_post` and `render_frame` cancel to `gui_only` | Open |
+| Full-window picture | `mod_screen_open` with `screen_render_post` and `render_frame` cancel to `gui_only` | Chosen by the texture probe |
 | Read keys and mouse buttons | `input_key`, `key_mapping_pre`, `mouse_button_pre`, `mouse_scrolling` | Proposed |
 | Look and movement | `player_turn`, `movement_input`, `set_mapping_down`, `click_mapping` | Proposed |
 | Raw pointer motion and screen input | `mod_screen_open`, `mod_screen_grab_pointer`, `mod_screen_mouse_motion`, `screen_*` hooks | Proposed |
@@ -87,6 +87,8 @@ Two candidate ways to show V1's view:
 
 * **Full-screen overlay in `gui_render_post`.** The mod draws an opaque frame sprite over the world with the pointer grabbed and cancels gameplay mappings and mouse buttons. The world stays rendered underneath, which costs frames, but the screen is covered.
 * **Mod screen.** Open with `mod_screen_open`, return `Flow::Cancel` from `render_frame` so only HUD and screens draw over black, and draw the picture in `screen_render_post`. This frees the normal mouse for `mod_screen_mouse_motion` and `mod_screen_grab_pointer`, but Escape closes the screen unless intercepted.
+
+The probe on 2026-12-15 measured both GUI routes: `gui_render_post` drew a dynamic texture directly, and a screen opened with `mod_screen_open` drew it in `screen_render_post` while `render_frame` returned `Flow::Cancel` for `gui_only` and the world was not drawn. So the full-window picture uses the mod screen, which also gives raw pointer motion, and `gui_render_post` stays for HUD elements over the world. Details are in [docs/horizon.md](horizon.md#drawing-overlays).
 
 Normal Minecraft play with V1 HUD, arms and weapons drawn over the visible world uses `gui_render_post` primitives and small sprites. The existing Horizon modding docs do not cover a custom post-processing pass over the world. WGSL pipelines only draw world quads with block or item atlas sprites [HORIZON-API].
 
@@ -155,10 +157,10 @@ Horizon hooks take `&self` and must be `Send + Sync`. State goes behind a `Mutex
 | 2026-12-15 | Keep the two-process design | Keeps the real game and its content out of the mod and the repository |
 | 2026-12-15 | On Linux, Horizon runs native and ULTRAKILL runs under Proton | Removes the Wine-prefix boundary that broke upstream's picture path [UKP-15], [UKP-49] |
 | 2026-12-15 | Native code may use threads, loopback sockets and child processes | A probe at Horizon commit dd042ad proved all three on Linux; Horizon documents no host API for them and native code is unsandboxed (docs/horizon.md) |
+| 2026-12-15 | Full-window picture uses `mod_screen_open` with `render_frame` cancel to `gui_only` and `screen_render_post`; HUD overlays use `gui_render_post` | Both routes drew a dynamic texture in the probe, and the screen route skips world rendering and gives raw pointer motion (docs/horizon.md) |
 
 ## Open questions
 
-* Which picture route wins: `gui_render_post` full-screen overlay, or `mod_screen_open` with `render_frame` cancel and `screen_render_post`?
 * Frame size route: 1024x576 upscaled, downscale before upload, or tiles. See the options in [Picture path on Horizon](#picture-path-on-horizon).
 * How does the mod give ULTRAKILL full mouse and keyboard control in-world without losing Escape and inventory access? Register mod key mappings and test the cancel hooks.
 * Do the plugin's `Window.cs` and `InputFeeder.cs` Win32 calls work under Proton, or do they need replacement?
