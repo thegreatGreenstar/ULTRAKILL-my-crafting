@@ -30,6 +30,10 @@ the log comes from the same code the mod ships.
 The mod is built against the Horizon build its manifest pins. The runtime proof and
 its log are recorded in [docs/horizon.md](../../docs/horizon.md#processes-and-sockets).
 
+To build it on another installed build, copy the folder and set `[native] horizon`
+in `horizon-mod.toml` to that build's commit. The probe only uses the
+`client_setup` hook.
+
 The proof ran the in-repo host example, which includes `src/probe.rs`, from a
 Horizon checkout at the pinned commit with prepared 26.3 resources:
 
