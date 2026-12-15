@@ -89,11 +89,12 @@ open its own screen first. Drive the run from outside with the game's control so
 `click-at X Y`, `key esc tap` and so on. The socket is the neutral route: it needs no
 compositor-specific protocol, so any contributor can repeat a run.
 
-What the socket cannot drive is recorded as open in
-[docs/horizon.md](../../docs/horizon.md#input-hooks): physical window keys
-(`key_mapping_pre`) and raw pointer motion over a grabbed mod screen
-(`mod_screen_mouse_motion`). A contributor with a physical seat can run the same probe
-on a desktop session and compare.
+The socket cannot supply physical window keys or raw pointer motion. The same probe
+was run on a desktop session with a physical keyboard and mouse to cover them:
+`key_mapping_pre`, all three mouse buttons, and `mod_screen_mouse_motion` accumulation
+while the pointer was grabbed. A contributor with a physical seat can repeat that run
+with the same switches. The results are in
+[docs/horizon.md](../../docs/horizon.md#input-hooks).
 
 Screenshots go through `ClientHost::request_screenshot`, the game's own F2 path, so
 the probe does not depend on a compositor capture protocol. The files land in the

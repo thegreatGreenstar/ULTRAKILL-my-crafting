@@ -55,9 +55,9 @@ Planned hook and host use, checked against the pinned API crate [HORIZON-API]:
 | Poll snapshots and upload textures | `client_tick_post` with `&mut dyn ClientHost` | Proposed |
 | Draw HUD, meters, crosshair | `gui_render_post` with `DrawContext::fill`, `text`, `sprite`, `quad` | Proposed |
 | Full-window picture | `mod_screen_open` with `screen_render_post` and `render_frame` cancel to `gui_only` | Chosen by the texture probe |
-| Read keys and mouse buttons | `input_key`, `key_mapping_pre`, `mouse_button_pre`, `mouse_scrolling` | Partly probed: `input_key`, `mouse_button_pre` and its cancel; `key_mapping_pre` needs a physical key |
-| Look and movement | `player_turn`, `movement_input`, `set_mapping_down`, `click_mapping` | Partly probed: `player_turn` (fires every frame, not on a mod screen) and `movement_input` |
-| Raw pointer motion and screen input | `mod_screen_open`, `mod_screen_grab_pointer`, `mod_screen_mouse_motion`, `screen_*` hooks | Partly probed: screen open, grab, screen key and mouse hooks; pointer motion open |
+| Read keys and mouse buttons | `input_key`, `key_mapping_pre`, `mouse_button_pre`, `mouse_scrolling` | Probed: all four hooks and the `mouse_button_pre` cancel, with physical keys covered on a desktop run |
+| Look and movement | `player_turn`, `movement_input`, `set_mapping_down`, `click_mapping` | Probed: `player_turn` (fires every frame, not on a mod screen) and `movement_input`; the two mapping calls are from the API docs |
+| Raw pointer motion and screen input | `mod_screen_open`, `mod_screen_grab_pointer`, `mod_screen_mouse_motion`, `screen_*` hooks | Probed: screen open, grab, screen key and mouse hooks, and raw motion on the desktop run |
 | Drive local player | `set_local_player_velocity`, `set_local_rotation`, `set_local_player_on_ground` | Proposed |
 | Camera follow | `camera_pose`, `ClientHost::camera`, `set_camera_type`, `set_camera_entity` | Proposed |
 | Settings or shop screen | `mod_screen_open` | Proposed |
