@@ -27,8 +27,10 @@ the log comes from the same code the mod ships.
 
 ## Run
 
-The mod is built against the Horizon build its manifest pins. The runtime proof and
-its log are recorded in [docs/horizon.md](../../docs/horizon.md#processes-and-sockets).
+The mod is built against the Horizon build its manifest pins. Native builds need
+`horizon-launcher` 0.2.110 or later: 0.2.109 refuses the current SDK with
+`calls.json: unknown asset kind "calls"`. The runtime proof and its log are
+recorded in [docs/horizon.md](../../docs/horizon.md#processes-and-sockets).
 
 To build it on another installed build, copy the folder and set `[native] horizon`
 in `horizon-mod.toml` to that build's commit. The probe only uses the
