@@ -66,6 +66,18 @@ Method names were checked in the API crate. Several hook comments still say `nat
 
 The texture probe measured the two GUI routes on Linux. `DrawContext::sprite` drew a 64x64 dynamic image in `gui_render_post` (returned true) and in `screen_render_post` of a screen opened with `mod_screen_open` (also true). With `render_frame` returning `Flow::Cancel` for `gui_only`, the screen still drew and the world did not. The camera-space route was not exercised: `block_screen_effect_draw` is the only hook that carries a `CameraDrawContext`, and it did not fire in the probe runs, which had no fire, water or block effect.
 
+The same probe at several window sizes and GUI scales shows that the layout follows `DrawContext::size()` and nothing else. The window was 2x-scaled, so the framebuffer is twice the asked size, capped by the output's work area.
+
+| Asked window | Framebuffer | GUI scale | Drawable | Image rect | Marker rect |
+| --- | --- | --- | --- | --- | --- |
+| 1280x720 | 2560x1440 | 6 (auto) | 427x240 | [3, 3, 60, 60] | [394, 207, 30, 30] |
+| 1920x1080 | 3840x2104 | 8 (auto) | 480x263 | [3.3, 3.3, 65.8, 65.8] | [443.8, 226.8, 32.9, 32.9] |
+| 1280x720 | 2560x1440 | 1 | 2560x1440 | [18, 18, 360, 360] | [2362, 1242, 180, 180] |
+| 1280x720 | 2560x1440 | 2 | 1280x720 | [9, 9, 180, 180] | [1181, 621, 90, 90] |
+| 1280x720 | 2560x1440 | 4 | 640x360 | [4.5, 4.5, 90, 90] | [590.5, 310.5, 45, 45] |
+
+Every rect keeps the same share of the drawable: the image side is a quarter of the short side, the marker side an eighth, and the border a 160th. The GUI size is the framebuffer divided by the GUI scale, rounded up. In physical pixels the image stays a quarter of the short side at every GUI scale, so a picture drawn this way keeps its place on the window instead of being tied to one resolution.
+
 WGSL render pipelines (`register_render_pipelines`, `assets/<ns>/shaders/pipeline/<path>.wgsl`) draw only as world quads through `pipeline_quads` in `render_level_stage` or `submit_custom_geometry`. Their only texture is a block or item atlas sprite, not a dynamic texture. They are not a route for a full-screen frame [HORIZON-API].
 
 ## Dynamic textures and limits

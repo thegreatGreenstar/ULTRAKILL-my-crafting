@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! Dynamic texture upload, limit, draw route and frame cost probe.
 //!
-//! Every step prints one `TEXTURE_PROBE` line to stderr, which the game log keeps.
+//! Every step logs one `TEXTURE_PROBE` line at info level under the
+//! `ukmc_runtime_probe` target, so the game log keeps it and the level can be
+//! filtered like any other mod's.
 //! A route line says whether the draw call returned a sprite (`true`) or not
 //! (`false`), and a limit line prints the budget the host reports at that point.
 //! A failure is printed with its error, never swallowed.
@@ -40,6 +42,8 @@ pub struct TextureProbe {
     screen_attempt_logged: AtomicBool,
     frame_cancel_logged: AtomicBool,
     camera_logged: AtomicBool,
+    gui_shot: AtomicBool,
+    screen_shot: AtomicBool,
 }
 
 impl TextureProbe {
@@ -65,18 +69,22 @@ impl TextureProbe {
 
     fn log_budget(host: &dyn ClientHost, label: &str) {
         match host.dynamic_texture_budget() {
-            Ok(budget) => eprintln!(
+            Ok(budget) => log::info!(target: "ukmc_runtime_probe",
                 "TEXTURE_PROBE budget {label}: images={} bytes={}",
                 budget.images, budget.bytes
             ),
-            Err(error) => eprintln!("TEXTURE_PROBE budget {label}: FAIL {error}"),
+            Err(error) => {
+                log::info!(target: "ukmc_runtime_probe", "TEXTURE_PROBE budget {label}: FAIL {error}")
+            }
         }
     }
 
     fn log_result(label: &str, result: Result<(), DynamicTextureError>) {
         match result {
-            Ok(()) => eprintln!("TEXTURE_PROBE {label}: ok"),
-            Err(error) => eprintln!("TEXTURE_PROBE {label}: FAIL {error}"),
+            Ok(()) => log::info!(target: "ukmc_runtime_probe", "TEXTURE_PROBE {label}: ok"),
+            Err(error) => {
+                log::info!(target: "ukmc_runtime_probe", "TEXTURE_PROBE {label}: FAIL {error}")
+            }
         }
     }
 
@@ -85,15 +93,17 @@ impl TextureProbe {
         let result = work();
         let micros = start.elapsed().as_micros();
         match result {
-            Ok(()) => eprintln!("TEXTURE_PROBE {label}: ok in {micros} us"),
+            Ok(()) => {
+                log::info!(target: "ukmc_runtime_probe", "TEXTURE_PROBE {label}: ok in {micros} us")
+            }
             Err(error) => {
-                eprintln!("TEXTURE_PROBE {label}: FAIL {error} after {micros} us")
+                log::info!(target: "ukmc_runtime_probe", "TEXTURE_PROBE {label}: FAIL {error} after {micros} us")
             }
         }
     }
 
     /// One tick in a world: create the image, measure the limits once, then open
-    /// the mod screen after a few frames so the first route runs alone.
+    /// the mod screen only after the first screenshot had time to write.
     pub fn tick(&self, host: &mut dyn ClientHost) {
         let tick = self.tick.fetch_add(1, Ordering::SeqCst);
         if !host.playing() {
@@ -111,21 +121,48 @@ impl TextureProbe {
             );
             Self::log_result("create probe image 64x64", created);
             self.image_made.store(created.is_ok(), Ordering::SeqCst);
-            eprintln!(
+            log::info!(target: "ukmc_runtime_probe",
                 "TEXTURE_PROBE create probe image took {} us",
                 started.elapsed().as_micros()
             );
             Self::log_budget(host, "after probe image");
+            log::info!(target: "ukmc_runtime_probe", "TEXTURE_PROBE window gui_scale={:?}", host.gui_scale());
+        }
+
+        if stage == 15 && !self.gui_shot.swap(true, Ordering::SeqCst) {
+            let shot = std::env::var("TEXTURE_PROBE_SHOT").unwrap_or_else(|_| "gui".to_owned());
+            if shot != "screen" {
+                self.queue_screenshot("of the gui route", host);
+            }
         }
 
         if stage == 2 && !self.limits_ran.swap(true, Ordering::SeqCst) {
             self.run_limits(host);
         }
 
-        if stage >= 10 && stage.is_multiple_of(20) {
+        let screen_at = std::env::var("TEXTURE_PROBE_SCREEN_AT")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(100u32);
+        if stage == screen_at {
             let opened = host.mod_screen_open(MOD_ID);
             if opened || !self.screen_attempt_logged.swap(true, Ordering::SeqCst) {
-                eprintln!("TEXTURE_PROBE mod_screen_open({MOD_ID}) at tick {tick}: {opened}");
+                log::info!(target: "ukmc_runtime_probe", "TEXTURE_PROBE mod_screen_open({MOD_ID}) at tick {tick}: {opened}");
+            }
+            if opened && !self.screen_shot.swap(true, Ordering::SeqCst) {
+                self.queue_screenshot("of the screen route", host);
+            }
+        }
+    }
+
+    /// Queue one screenshot and say whether the host took it.
+    fn queue_screenshot(&self, label: &str, host: &mut dyn ClientHost) {
+        match host.request_screenshot() {
+            Ok(()) => {
+                log::info!(target: "ukmc_runtime_probe", "TEXTURE_PROBE screenshot {label}: queued")
+            }
+            Err(error) => {
+                log::info!(target: "ukmc_runtime_probe", "TEXTURE_PROBE screenshot {label}: FAIL {error}")
             }
         }
     }
@@ -137,9 +174,9 @@ impl TextureProbe {
     /// recreates the probe image for the draw routes.
     fn run_limits(&self, host: &mut dyn ClientHost) {
         let scenario = std::env::var("TEXTURE_PROBE_SCENARIO").unwrap_or_else(|_| "all".to_owned());
-        eprintln!("TEXTURE_PROBE limits start scenario={scenario}");
+        log::info!(target: "ukmc_runtime_probe", "TEXTURE_PROBE limits start scenario={scenario}");
         if scenario == "draw" {
-            eprintln!("TEXTURE_PROBE limits skipped for the draw run");
+            log::info!(target: "ukmc_runtime_probe", "TEXTURE_PROBE limits skipped for the draw run");
             return;
         }
         Self::log_budget(host, "start");
@@ -210,7 +247,7 @@ impl TextureProbe {
         Self::log_result("create the probe image again 64x64", recreated);
         self.image_made.store(recreated.is_ok(), Ordering::SeqCst);
         Self::log_budget(host, "end");
-        eprintln!("TEXTURE_PROBE limits done");
+        log::info!(target: "ukmc_runtime_probe", "TEXTURE_PROBE limits done");
     }
 
     /// The byte budget and the cost of an upload, on a page with no images held.
@@ -248,12 +285,12 @@ impl TextureProbe {
             match host.update_dynamic_texture(&full, 1024, 576, &frame) {
                 Ok(()) => samples.push(start.elapsed().as_micros()),
                 Err(error) => {
-                    eprintln!("TEXTURE_PROBE repeat update 1024x576: FAIL {error}");
+                    log::info!(target: "ukmc_runtime_probe", "TEXTURE_PROBE repeat update 1024x576: FAIL {error}");
                     break;
                 }
             }
         }
-        eprintln!("TEXTURE_PROBE update 1024x576 samples us: {samples:?}");
+        log::info!(target: "ukmc_runtime_probe", "TEXTURE_PROBE update 1024x576 samples us: {samples:?}");
         Self::log_budget(host, "after resize to 1024x576");
         Self::log_result("free the 4 MiB image", host.free_dynamic_texture(&full));
         Self::log_budget(host, "after free");
@@ -273,7 +310,7 @@ impl TextureProbe {
                 }
             }
         }
-        eprintln!("TEXTURE_PROBE image cap: created={made} next={image_error:?}");
+        log::info!(target: "ukmc_runtime_probe", "TEXTURE_PROBE image cap: created={made} next={image_error:?}");
         Self::log_budget(host, "at the image cap");
         for index in 0..made {
             let _ =
@@ -298,7 +335,7 @@ impl TextureProbe {
                 }
             }
         }
-        eprintln!("TEXTURE_PROBE slot cap: created={strips} next={slot_error:?}");
+        log::info!(target: "ukmc_runtime_probe", "TEXTURE_PROBE slot cap: created={strips} next={slot_error:?}");
         Self::log_budget(host, "at the slot cap");
         for index in 0..strips {
             let _ =
@@ -308,20 +345,20 @@ impl TextureProbe {
     }
 
     /// The HUD overlay route.
-    pub fn gui(&self, _host: &dyn ClientHost, batch: &mut dyn DrawContext) {
+    pub fn gui(&self, host: &dyn ClientHost, batch: &mut dyn DrawContext) {
         if !self.image_made.load(Ordering::SeqCst) {
             return;
         }
+        let layout = Layout::new(batch.size());
         let start = Instant::now();
-        let drawn = batch.sprite(
-            IMAGE,
-            [0.0, 0.0, WIDTH as f32, HEIGHT as f32],
-            [8.0, 8.0, 128.0, 128.0],
-            None,
-        );
+        let (image, marker) = draw_layout(batch, layout);
         let micros = start.elapsed().as_micros();
         if !self.gui_logged.swap(true, Ordering::SeqCst) {
-            eprintln!("TEXTURE_PROBE gui_render_post sprite: {drawn} in {micros} us");
+            log::info!(target: "ukmc_runtime_probe",
+                "TEXTURE_PROBE gui route {} gui_scale={:?} sprite={image} marker={marker} in {micros} us",
+                layout.describe(),
+                host.gui_scale()
+            );
         }
     }
 
@@ -330,16 +367,15 @@ impl TextureProbe {
         if host.mod_screen() != Some(MOD_ID) {
             return;
         }
-        let [width, height] = draw.size();
-        draw.fill([0.0, 0.0, width, height], 0x40000000);
-        let drawn = draw.sprite(
-            IMAGE,
-            [0.0, 0.0, WIDTH as f32, HEIGHT as f32],
-            [width * 0.5 - 64.0, 8.0, 128.0, 128.0],
-            None,
-        );
+        let layout = Layout::new(draw.size());
+        draw.fill([0.0, 0.0, layout.size[0], layout.size[1]], 0x40000000);
+        let (image, marker) = draw_layout(draw, layout);
         if !self.screen_logged.swap(true, Ordering::SeqCst) {
-            eprintln!("TEXTURE_PROBE screen_render_post sprite: {drawn}");
+            log::info!(target: "ukmc_runtime_probe",
+                "TEXTURE_PROBE screen route {} gui_scale={:?} sprite={image} marker={marker}",
+                layout.describe(),
+                host.gui_scale()
+            );
         }
     }
 
@@ -347,7 +383,7 @@ impl TextureProbe {
     pub fn frame(&self, host: &dyn ClientHost) -> Flow {
         if host.mod_screen() == Some(MOD_ID) {
             if !self.frame_cancel_logged.swap(true, Ordering::SeqCst) {
-                eprintln!(
+                log::info!(target: "ukmc_runtime_probe",
                     "TEXTURE_PROBE render_frame: cancel to gui_only while the mod screen is open"
                 );
             }
@@ -380,9 +416,86 @@ impl TextureProbe {
             BlockScreenEffect::Water => "water",
         };
         if !self.camera_logged.swap(true, Ordering::SeqCst) {
-            eprintln!(
+            log::info!(target: "ukmc_runtime_probe",
                 "TEXTURE_PROBE CameraDrawContext::sprite in block_screen_effect_draw ({effect}): {drawn}"
             );
         }
     }
+}
+
+/// A draw layout in GUI pixels. Every number is a fraction of `DrawContext::size`,
+/// so the same code fits every window size and GUI scale and nothing is hardcoded.
+#[derive(Clone, Copy)]
+struct Layout {
+    size: [f32; 2],
+    image: [f32; 4],
+    marker: [f32; 4],
+    border: f32,
+}
+
+impl Layout {
+    fn new(size: [f32; 2]) -> Self {
+        let width = size[0].max(1.0);
+        let height = size[1].max(1.0);
+        let short = width.min(height);
+        let border = (short / 160.0).max(1.0);
+        let image = (short * 0.25).max(16.0);
+        let marker = (short * 0.125).max(8.0);
+        Self {
+            size: [width, height],
+            image: [border * 2.0, border * 2.0, image, image],
+            marker: [
+                width - marker - border * 2.0,
+                height - marker - border * 2.0,
+                marker,
+                marker,
+            ],
+            border,
+        }
+    }
+
+    fn describe(self) -> String {
+        format!(
+            "size=[{:.0},{:.0}] image=[{:.1},{:.1},{:.1},{:.1}] marker=[{:.1},{:.1},{:.1},{:.1}]",
+            self.size[0],
+            self.size[1],
+            self.image[0],
+            self.image[1],
+            self.image[2],
+            self.image[3],
+            self.marker[0],
+            self.marker[1],
+            self.marker[2],
+            self.marker[3],
+        )
+    }
+}
+
+/// Draw the layout: a frame on every edge, a centre cross, the image at a quarter
+/// of the short side and a tinted copy at the bottom right. Returns whether each
+/// sprite resolved.
+fn draw_layout(draw: &mut dyn DrawContext, layout: Layout) -> (bool, bool) {
+    let [width, height] = layout.size;
+    let border = layout.border;
+    let red = 0xffff0000;
+    draw.fill([0.0, 0.0, width, border], red);
+    draw.fill([0.0, height - border, width, border], red);
+    draw.fill([0.0, 0.0, border, height], red);
+    draw.fill([width - border, 0.0, border, height], red);
+    let faint = 0x40ffffff;
+    draw.fill([width * 0.5 - border * 0.5, 0.0, border, height], faint);
+    draw.fill([0.0, height * 0.5 - border * 0.5, width, border], faint);
+    let image = draw.sprite(
+        IMAGE,
+        [0.0, 0.0, WIDTH as f32, HEIGHT as f32],
+        layout.image,
+        None,
+    );
+    let marker = draw.sprite(
+        IMAGE,
+        [0.0, 0.0, WIDTH as f32, HEIGHT as f32],
+        layout.marker,
+        Some(0xff00ffff),
+    );
+    (image, marker)
 }

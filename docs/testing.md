@@ -6,6 +6,7 @@
 * [What runs today](#what-runs-today)
 * [Checks planned with code](#checks-planned-with-code)
 * [Test levels](#test-levels)
+* [Headless runs](#headless-runs)
 * [Development machine](#development-machine)
 * [No game content in tests](#no-game-content-in-tests)
 * [Platform matrix](#platform-matrix)
@@ -49,9 +50,22 @@ These commands are targets. Add each one here and to `AGENTS.md` when its projec
 1. **Pure logic tests.** Serialization, version negotiation, input mapping, state snapshots, frame sizing and coordinate conversion run with no game.
 2. **Fake peer tests.** A fake Horizon client and a fake ULTRAKILL plugin exchange messages over loopback and over the frame transport. Upstream has `tools/fake_mc.py` and `tools/fake_uk.py` as prior art [UKP-HOW].
 3. **Native mod load test.** A minimal Horizon native mod builds and runs in Horizon. Its `client_setup` hook started a worker thread, exchanged `ping`/`pong` over loopback TCP and spawned a child process, logged in [docs/horizon.md](horizon.md#processes-and-sockets). It ran through the in-repo host example at dd042ad, as a hand-built shared library loaded by the native loader, and through `horizon-launcher native-build` on the installed nightly-2026-12-13 build.
-4. **Horizon overlay probe.** Ran on 2026-12-15 through the in-repo host example with `probes/native-runtime/src/texture.rs`: a generated RGBA image was uploaded in `client_tick_post`, drawn in `gui_render_post`, and drawn again in a `mod_screen_open` screen with `screen_render_post` while `render_frame` was cancelled to `gui_only`. The size and budget limits and the upload cost were measured. Results are in [docs/horizon.md](horizon.md#dynamic-textures-and-limits). The launcher-built mod was not run because launcher 0.2.109 refuses the Dec 13 SDK; the mod crate was checked against the pinned SDK source instead.
+4. **Horizon overlay probe.** Ran on 2026-12-15 through the in-repo host example with `probes/native-runtime/src/texture.rs`: a generated RGBA image was uploaded in `client_tick_post`, drawn in `gui_render_post`, and drawn again in a `mod_screen_open` screen with `screen_render_post` while `render_frame` was cancelled to `gui_only`. The size and budget limits and the upload cost were measured, and the layout was checked at five drawable sizes from 427x240 to 2560x1440 GUI pixels, across window sizes and GUI scales. Results are in [docs/horizon.md](horizon.md#drawing-overlays) and [docs/horizon.md](horizon.md#dynamic-textures-and-limits). The launcher-built mod was not run because launcher 0.2.109 refuses the Dec 13 SDK; the mod crate was checked against the pinned SDK source instead.
 5. **Linux game smoke test.** On Linux, Horizon runs natively and ULTRAKILL runs under Proton with BepInEx. Start a flat world, V1 drops in, movement and one weapon work, F7 returns to Steve.
 6. **Feature parity tests.** One manual checklist item per upstream feature, recorded in the change or issue.
+
+## Headless runs
+
+A runtime probe needs no physical display. KWin's virtual backend renders to a framebuffer, and on the development machine `kwin_wayland` is installed:
+
+```sh
+env -u DISPLAY -u WAYLAND_DISPLAY kwin_wayland --virtual --width 1280 --height 720 \
+  --socket wayland-probe --exit-with-session <session script>
+```
+
+The session script runs the host example or the launcher-built client. The player directory needs an `options.txt` with `enableVsync:false` and `pauseOnLostFocus:false`, otherwise the client waits on the virtual output's frame clock after the first frame.
+
+On 2026-12-15 the run exited 0 with no display: the virtual output was 1280x678, the drawable was 640x339 at GUI scale 2, both draw routes returned true, the screen route ran with `render_frame` cancelled to `gui_only`, and the probe's lines appeared in `logs/latest.log` under `[ukmc_runtime_probe]`. This is the neutral Wayland route: it uses the compositor's own virtual output and starts no X11 server.
 
 ## Development machine
 

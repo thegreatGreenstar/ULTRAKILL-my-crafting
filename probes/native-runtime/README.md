@@ -63,8 +63,30 @@ Environment switches for the texture probe:
 | --- | --- |
 | `TEXTURE_PROBE_SCENARIO=slots` | Measure the atlas slot cap alone, on a fresh page |
 | `TEXTURE_PROBE_SCENARIO=draw` | Skip the limit cases and keep only the draw routes |
+| `TEXTURE_PROBE_SCREEN_AT=N` | Tick stage at which the mod screen opens (default 100) |
+| `TEXTURE_PROBE_SHOT=screen` | Skip the GUI screenshot and capture the screen route instead |
 | `TEXTURE_PROBE_CAMERA=1` | Host example only: lower the drawn camera, to try to trigger a block screen effect |
 | `TEXTURE_PROBE_SINK=1` | Host example only: push the player down, to try to enter water |
+
+The draw layout comes from `DrawContext::size()` only: the image is a quarter of the
+short side, the marker an eighth and the border a 160th, so nothing assumes a window
+size or a GUI scale. The sizes measured across window sizes and GUI scales are in
+[docs/horizon.md](../../docs/horizon.md#drawing-overlays).
+
+Screenshots go through `ClientHost::request_screenshot`, the game's own F2 path, so
+the probe does not depend on a compositor capture protocol. The files land in the
+player's `screenshots/` folder, which the probe runs keep under `/tmp`.
+
+For a run with no display, start it under KWin's virtual backend:
+
+```sh
+env -u DISPLAY -u WAYLAND_DISPLAY kwin_wayland --virtual --width 1280 --height 720 \
+  --socket wayland-probe --exit-with-session <session script>
+```
+
+The session script runs the probe, and its `options.txt` sets `enableVsync:false`
+and `pauseOnLostFocus:false`. The full setup and the measured result are in
+[docs/testing.md](../../docs/testing.md#headless-runs).
 
 The limit cases run once, on the third tick in the world. The measured numbers are in
 [docs/horizon.md](../../docs/horizon.md#dynamic-textures-and-limits).
