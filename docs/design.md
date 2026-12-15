@@ -132,6 +132,7 @@ Our direction:
 
 * Loopback only, default port and override option TBD.
 * A control channel for JSON messages and a frame channel. The frame header names magic, protocol version, width, height, format and endianness.
+* The frame transport is decided (issue #21): a file-backed shared mapping with a triple buffer, newest frame wins, and loopback TCP for the control channel. The mapping is an ordinary file both sides open (0600, in a directory both are configured with, inside the prefix's `drive_c` under Proton), because a file path is what crosses the native/Proton boundary; POSIX shared memory and Win32 named mappings do not. The producer writes straight into a free slot and publishes the slot index with a release store, the consumer reads the newest complete slot with an acquire load and rechecks the sequence, and only lock-free atomics live in the segment. `memmap2` 0.9 is already a Horizon dependency, so no new crate family is needed [HORIZON-API].
 * A link protocol version handshake that refuses incompatible halves. Upstream warns and stays connected for the link protocol and hard-errors only the picture layer [UKP-HOW].
 * Upstream link protocol 35 and multiplayer ModNet protocol 5 are the reference baseline. Our protocol gets its own version and `docs/protocol.md` once message shapes are fixed.
 * Binary block sections may be carried as framed binary messages. Whether to keep upstream's exact section encoding is open.
@@ -184,6 +185,7 @@ Horizon hooks take `&self` and must be `Send + Sync`. State goes behind a `Mutex
 | 2026-12-15 | On Linux, Horizon runs native and ULTRAKILL runs under Proton | Removes the Wine-prefix boundary that broke upstream's picture path [UKP-15], [UKP-49] |
 | 2026-12-15 | Native code may use threads, loopback sockets and child processes | A probe at Horizon commit dd042ad proved all three on Linux; Horizon documents no host API for them and native code is unsandboxed (docs/horizon.md) |
 | 2026-12-15 | Full-window picture uses `mod_screen_open` with `render_frame` cancel to `gui_only` and `screen_render_post`; HUD overlays use `gui_render_post` | Both routes drew a dynamic texture in the probe, and the screen route skips world rendering and gives raw pointer motion (docs/horizon.md) |
+| 2026-12-15 | Frame transport is a file-backed shared mapping with a triple buffer plus a loopback TCP control channel (direction option b) | It is the ideal shape, not a later optimization: zero-copy frames with newest-frame-wins, and a file path is the only thing shared across native Linux and Proton (issue 49). Option (c) was rejected by the build-it-right rule. `memmap2` is already a Horizon dependency (issue #21) |
 
 ## Open questions
 
