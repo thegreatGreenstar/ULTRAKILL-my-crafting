@@ -93,7 +93,7 @@ Two candidate ways to show V1's view:
 
 The probe on 2026-12-15 measured both GUI routes: `gui_render_post` drew a dynamic texture directly, and a screen opened with `mod_screen_open` drew it in `screen_render_post` while `render_frame` returned `Flow::Cancel` for `gui_only` and the world was not drawn. So the full-window picture uses the mod screen, which also gives raw pointer motion, and `gui_render_post` stays for HUD elements over the world. Details are in [docs/horizon.md](horizon.md#drawing-overlays).
 
-Normal Minecraft play with V1 HUD, arms and weapons drawn over the visible world uses `gui_render_post` primitives and small sprites. The existing Horizon modding docs do not cover a custom post-processing pass over the world. WGSL pipelines only draw world quads with block or item atlas sprites [HORIZON-API].
+Normal Minecraft play with V1 HUD, arms and weapons drawn over the visible world uses `gui_render_post` primitives and small sprites. That hook also runs over open screens (the probe overlay drew over the creative inventory), so the overlay checks `playing()` or the open screen first and leaves menus to the game. The existing Horizon modding docs do not cover a custom post-processing pass over the world. WGSL pipelines only draw world quads with block or item atlas sprites [HORIZON-API].
 
 ## Input and state
 

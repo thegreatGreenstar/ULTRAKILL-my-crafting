@@ -10,8 +10,9 @@
 //!   default scenario only logs.
 //! * `INPUT_PROBE_CANCEL` is a comma-separated list of things to cancel: a
 //!   mapping name (`key.forward`, `key.inventory`), `mouse` for every mouse
-//!   button, a screen key name (`key.keyboard.escape`), `grab` for
-//!   `mouse_grab_pre`, or `turn` for `player_turn`.
+//!   button, `scroll` for the wheel, a screen key name
+//!   (`key.keyboard.escape`), `grab` for `mouse_grab_pre`, `turn` for
+//!   `player_turn`, or `move` for the movement axes.
 //!
 //! Every line starts with `INPUT_PROBE` and goes through the `log` facade under
 //! the `ukmc_runtime_probe` target.
@@ -19,17 +20,18 @@
 use std::sync::Mutex;
 
 use mod_api::{
-    ClientHost, Flow, InputKeyEvent, KeyMappingPreEvent, KeyRegistration, MouseButtonPostEvent,
-    MouseButtonPreEvent, MouseGrabPreEvent, MouseScrollingEvent, MovementInputEvent,
-    PlayerTurnEvent, Registrar, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
-    ScreenKeyReleasedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
-    ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent,
+    ClientHost, ClientModifiers, Flow, InputKeyEvent, KeyConflictContext, KeyMappingPreEvent,
+    KeyRegistration, MouseButtonPostEvent, MouseButtonPreEvent, MouseGrabPreEvent,
+    MouseScrollingEvent, MovementInputEvent, PlayerTurnEvent, Registrar, ScreenCharTypedPreEvent,
+    ScreenKeyPressedPreEvent, ScreenKeyReleasedPreEvent, ScreenMouseButtonPressedPreEvent,
+    ScreenMouseButtonReleasedPreEvent, ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent,
 };
 
 /// The id the probe mod runs under.
 pub const MOD_ID: &str = "ukmc_runtime_probe";
 const TARGET: &str = "ukmc_runtime_probe";
 const MAPPING_ID: &str = "probe";
+const MAPPINGS: [&str; 3] = ["probe", "probe_shift", "probe_gui"];
 
 fn env_u64(name: &str, default: u64) -> u64 {
     std::env::var(name)
@@ -63,11 +65,13 @@ struct Tracked {
     tick: u64,
     screen: Option<String>,
     motion: Option<[f64; 2]>,
-    mapping_down: bool,
-    mapping_key: Option<String>,
+    mappings: Vec<(&'static str, bool)>,
+    grabbed: Option<bool>,
     movement: Option<(u32, u32, bool, bool, bool, bool, bool, bool, bool)>,
     turn_zero: bool,
     turn_screen: Option<String>,
+    forward_down: Option<bool>,
+    forward_physical: Option<bool>,
 }
 
 /// The input probe, created once at mod startup.
@@ -77,6 +81,7 @@ pub struct InputProbe {
     open_tick: u64,
     grab_tick: u64,
     close_tick: u64,
+    rebind: bool,
     tracked: Mutex<Tracked>,
 }
 
@@ -92,6 +97,7 @@ impl Default for InputProbe {
             open_tick: env_u64("INPUT_PROBE_OPEN_TICK", 100),
             grab_tick: env_u64("INPUT_PROBE_GRAB_TICK", 140),
             close_tick: env_u64("INPUT_PROBE_CLOSE_TICK", 900),
+            rebind: std::env::var_os("INPUT_PROBE_REBIND").is_some(),
             tracked: Mutex::new(Tracked::default()),
         }
     }
@@ -118,9 +124,22 @@ impl InputProbe {
                 .label("probe key")
                 .category("probe"),
         );
+        registrar.register_key_mapping(
+            KeyRegistration::new("probe_shift", "key.keyboard.o")
+                .label("probe shift key")
+                .modifiers(ClientModifiers::new(1))
+                .category("probe"),
+        );
+        registrar.register_key_mapping(
+            KeyRegistration::new("probe_gui", "key.keyboard.i")
+                .label("probe gui key")
+                .context(KeyConflictContext::Gui)
+                .category("probe"),
+        );
         log::info!(
             target: TARGET,
-            "INPUT_PROBE registered mapping id={MAPPING_ID} default=key.keyboard.p"
+            "INPUT_PROBE registered mappings probe=key.keyboard.p probe_shift=shift+key.keyboard.o probe_gui=gui+key.keyboard.i rebind={}",
+            self.rebind
         );
     }
 
@@ -183,6 +202,22 @@ impl InputProbe {
                     host.cursor()
                 );
             }
+            if tick == self.grab_tick + 100 {
+                let grabbed = host.mod_screen_grab_pointer(MOD_ID, false);
+                log::info!(
+                    target: TARGET,
+                    "INPUT_PROBE mod_screen_grab_pointer(false) -> {grabbed} cursor={:?}",
+                    host.cursor()
+                );
+            }
+            if tick == self.grab_tick + 200 {
+                let grabbed = host.mod_screen_grab_pointer(MOD_ID, true);
+                log::info!(
+                    target: TARGET,
+                    "INPUT_PROBE mod_screen_grab_pointer(true) again -> {grabbed} cursor={:?}",
+                    host.cursor()
+                );
+            }
             if tick == self.close_tick {
                 host.mod_screen_close(MOD_ID);
                 log::info!(
@@ -216,25 +251,60 @@ impl InputProbe {
             );
             tracked.motion = Some(motion);
         }
-        let mapping_down = host.is_down(MOD_ID, MAPPING_ID);
-        if tracked.mapping_down != mapping_down {
+        for id in MAPPINGS {
+            let down = host.is_down(MOD_ID, id);
+            let index = tracked.mappings.iter().position(|(name, _)| *name == id);
+            if index.is_none_or(|index| tracked.mappings[index].1 != down) {
+                log::info!(
+                    target: TARGET,
+                    "INPUT_PROBE mapping {id} down={down} key={:?}",
+                    host.mod_key(MOD_ID, id)
+                );
+                match index {
+                    Some(index) => tracked.mappings[index].1 = down,
+                    None => tracked.mappings.push((id, down)),
+                }
+            }
+            if host.consume_click(MOD_ID, id) {
+                log::info!(target: TARGET, "INPUT_PROBE mapping {id} click consumed");
+                if id == MAPPING_ID && self.rebind {
+                    let before = host.mod_key(MOD_ID, id);
+                    let rebound = host.set_keybind(MOD_ID, id, "key.keyboard.l", 0);
+                    log::info!(
+                        target: TARGET,
+                        "INPUT_PROBE set_keybind({id}, key.keyboard.l) -> {rebound} before={before:?} after={:?}",
+                        host.mod_key(MOD_ID, id)
+                    );
+                }
+            }
+        }
+        let grabbed = host.mouse_grabbed();
+        if tracked.grabbed != Some(grabbed) {
             log::info!(
                 target: TARGET,
-                "INPUT_PROBE mapping {MAPPING_ID} down={mapping_down} key={:?}",
-                host.mod_key(MOD_ID, MAPPING_ID)
+                "INPUT_PROBE pointer grabbed={grabbed} focused={}",
+                host.window_focused()
             );
-            tracked.mapping_down = mapping_down;
+            tracked.grabbed = Some(grabbed);
         }
-        let mapping_key = host.mod_key(MOD_ID, MAPPING_ID).map(|(key, _)| key);
-        if tracked.mapping_key != mapping_key {
+        if let Ok(mapping) = host.mapping("key.forward") {
+            let down = mapping.map(|mapping| mapping.down);
+            if tracked.forward_down != down {
+                log::info!(
+                    target: TARGET,
+                    "INPUT_PROBE key.forward mapping down={down:?}"
+                );
+                tracked.forward_down = down;
+            }
+        }
+        if let Ok(down) = host.mapping_physical_down("key.forward")
+            && tracked.forward_physical != down
+        {
             log::info!(
                 target: TARGET,
-                "INPUT_PROBE mapping {MAPPING_ID} key={mapping_key:?}"
+                "INPUT_PROBE key.forward physical_down={down:?}"
             );
-            tracked.mapping_key = mapping_key;
-        }
-        if host.consume_click(MOD_ID, MAPPING_ID) {
-            log::info!(target: TARGET, "INPUT_PROBE mapping {MAPPING_ID} click consumed");
+            tracked.forward_physical = down;
         }
     }
 
@@ -284,14 +354,15 @@ impl InputProbe {
     }
 
     pub fn mouse_scrolling(&self, event: &mut MouseScrollingEvent) -> Flow {
+        let cancel = self.cancels("scroll");
         log::info!(
             target: TARGET,
-            "INPUT_PROBE mouse_scrolling scroll={:?} accumulated={:?} cursor={:?}",
+            "INPUT_PROBE mouse_scrolling scroll={:?} accumulated={:?} cursor={:?} cancel={cancel}",
             event.scroll,
             event.accumulated,
             event.cursor
         );
-        Flow::Continue
+        if cancel { Flow::Cancel } else { Flow::Continue }
     }
 
     pub fn mouse_grab_pre(&self, event: &mut MouseGrabPreEvent) -> Flow {

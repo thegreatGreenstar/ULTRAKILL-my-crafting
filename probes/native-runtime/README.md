@@ -81,7 +81,8 @@ The same example includes `src/input.rs`. Its switches:
 | Variable | Effect |
 | --- | --- |
 | `INPUT_PROBE_SCENARIO=screen` | Open a mod screen at `INPUT_PROBE_OPEN_TICK` (default 100), grab the pointer at `INPUT_PROBE_GRAB_TICK` (140) and close it at `INPUT_PROBE_CLOSE_TICK` (900) |
-| `INPUT_PROBE_CANCEL=a,b` | Cancel the named hooks: a mapping name (`key.inventory`), `mouse`, a screen key (`key.keyboard.escape`), `grab`, `turn` or `move` |
+| `INPUT_PROBE_CANCEL=a,b` | Cancel the named hooks: a mapping name (`key.inventory`), `mouse`, `scroll`, a screen key (`key.keyboard.escape`), `grab`, `turn` or `move` |
+| `INPUT_PROBE_REBIND=1` | Rebind the probe mapping from P to L when its click is consumed |
 
 Set `TEXTURE_PROBE_SCREEN_AT=4294967295` in an input run so the texture probe does not
 open its own screen first. Drive the run from outside with the game's control socket
