@@ -1,4 +1,4 @@
-id = "ukmc-runtime-probe"
+id = "ukmc_runtime_probe"
 name = "Runtime probe"
 version = "0.1.0"
 description = "Proves that a native Horizon mod can start a thread, use a loopback socket and spawn a child process on Linux."
