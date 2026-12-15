@@ -55,9 +55,9 @@ Planned hook and host use, checked against the pinned API crate [HORIZON-API]:
 | Poll snapshots and upload textures | `client_tick_post` with `&mut dyn ClientHost` | Proposed |
 | Draw HUD, meters, crosshair | `gui_render_post` with `DrawContext::fill`, `text`, `sprite`, `quad` | Proposed |
 | Full-window picture | `mod_screen_open` with `screen_render_post` and `render_frame` cancel to `gui_only` | Chosen by the texture probe |
-| Read keys and mouse buttons | `input_key`, `key_mapping_pre`, `mouse_button_pre`, `mouse_scrolling` | Proposed |
-| Look and movement | `player_turn`, `movement_input`, `set_mapping_down`, `click_mapping` | Proposed |
-| Raw pointer motion and screen input | `mod_screen_open`, `mod_screen_grab_pointer`, `mod_screen_mouse_motion`, `screen_*` hooks | Proposed |
+| Read keys and mouse buttons | `input_key`, `key_mapping_pre`, `mouse_button_pre`, `mouse_scrolling` | Partly probed: `input_key`, `mouse_button_pre` and its cancel; `key_mapping_pre` needs a physical key |
+| Look and movement | `player_turn`, `movement_input`, `set_mapping_down`, `click_mapping` | Partly probed: `player_turn` (fires every frame, not on a mod screen) and `movement_input` |
+| Raw pointer motion and screen input | `mod_screen_open`, `mod_screen_grab_pointer`, `mod_screen_mouse_motion`, `screen_*` hooks | Partly probed: screen open, grab, screen key and mouse hooks; pointer motion open |
 | Drive local player | `set_local_player_velocity`, `set_local_rotation`, `set_local_player_on_ground` | Proposed |
 | Camera follow | `camera_pose`, `ClientHost::camera`, `set_camera_type`, `set_camera_entity` | Proposed |
 | Settings or shop screen | `mod_screen_open` | Proposed |
@@ -99,18 +99,27 @@ Normal Minecraft play with V1 HUD, arms and weapons drawn over the visible world
 
 Upstream forwards SDL scancodes and control messages from Minecraft to ULTRAKILL and sends camera, movement and world state back [UKP-HOW].
 
-Horizon input facts [HORIZON-API]:
+The mod takes input only from Horizon's host API. It does not open its own seat, evdev node, libinput context or SDL window: Horizon already owns the window and the Wayland connection, and a second input stack would fight it for focus and the pointer grab. Key names are the host's GLFW-style names (`key.keyboard.*`, `key.mouse.*`), not raw scancodes, so the same code works on Wayland, X11 and the control socket. Pointer capture uses the host's grab calls, not `zwp_pointer_constraints_v1` or compositor-specific protocols. That is the neutral route, and the control socket is the neutral way to drive a test run.
 
-* `input_key` is listen-only and fires for every key, including unbound keys.
-* `key_mapping_pre` can cancel gameplay mappings only while no screen is open.
-* `mouse_button_pre` is cancellable on any screen.
-* `player_turn` carries the look delta and can be redirected or cancelled.
-* `movement_input` exposes mutable movement axes.
-* A mod screen gives raw pointer motion through `mod_screen_mouse_motion` and the `screen_*` hooks.
+Horizon input facts, checked in the generated API and a headless probe on 2026-12-15 [HORIZON-API], with details in [docs/horizon.md](horizon.md#input-hooks):
+
+* `input_key` is listen-only and fires for every key the window or the control socket delivers, including unbound keys and keys a screen consumed.
+* `key_mapping_pre` is the only in-world cancel hook for a key bound to a gameplay mapping. It is asked only for physical window keys and mouse buttons, with no screen open, never for controller input or `set_mapping_down`/`click_mapping`.
+* `mouse_button_pre` is cancellable on any screen, and a cancel skips dispatch and `mouse_button_post`.
+* `player_turn` carries the raw look delta every frame, mostly zero, and does not fire while a mod screen is open. Cancel it to stop a turn.
+* `movement_input` exposes mutable movement axes and flags, so movement can be zeroed even when the key press cannot be cancelled.
+* A mod screen gives raw pointer motion through `mod_screen_mouse_motion` and the `screen_*` hooks, and `mod_screen_grab_pointer` grabs the pointer while the window is focused.
 * A focus state is readable from `window_focused()` or the draw hook. There is no focus hook.
-* Mod key mappings are registered in `register`. The exact API shape still needs a check.
+* Mod key mappings are registered in `register` with `KeyRegistration` and read with `is_down` and `consume_click`.
 
 So full capture of every key while playing in-world is not available through cancellable hooks alone. Keys bound to gameplay mappings, mouse buttons, look and movement are controllable. An open mod screen gives full pointer and key control but uses the screen path. The plugin's foreground check and virtual input devices also matter here.
+
+Escape and inventory stay reachable:
+
+* Escape is not a mapping, so no in-world hook cancels it and the pause menu always opens. On a mod screen the screen key hook can cancel it, but the mod must not: the design leaves Escape to Horizon, and a screen that wants another close key handles it without swallowing Escape.
+* `key.inventory` is a mapping, so `key_mapping_pre` could cancel it in-world. The mod must not cancel it unless its overlay offers the inventory itself (`open_inventory` or a screen button). The HUD overlay keeps the vanilla inventory screen reachable for now.
+
+For the hidden ULTRAKILL process, forwarding stays logical: the mod sends actions and axes over the link, not raw device events, and the plugin injects them with its virtual devices. That keeps the Proton side independent of the compositor and of Horizon's input backend.
 
 ## The ULTRAKILL half
 
@@ -184,6 +193,7 @@ Horizon hooks take `&self` and must be `Send + Sync`. State goes behind a `Mutex
 | 2026-12-15 | On Linux, Horizon runs native and ULTRAKILL runs under Proton | Removes the Wine-prefix boundary that broke upstream's picture path [UKP-15], [UKP-49] |
 | 2026-12-15 | Native code may use threads, loopback sockets and child processes | A probe at Horizon commit dd042ad proved all three on Linux; Horizon documents no host API for them and native code is unsandboxed (docs/horizon.md) |
 | 2026-12-15 | Full-window picture uses `mod_screen_open` with `render_frame` cancel to `gui_only` and `screen_render_post`; HUD overlays use `gui_render_post` | Both routes drew a dynamic texture in the probe, and the screen route skips world rendering and gives raw pointer motion (docs/horizon.md) |
+| 2026-12-15 | Input comes from Horizon's host hooks with GLFW-style key names; no SDL3 or private evdev/libinput stack | Horizon owns the window and seat, a second stack would fight its focus and grab, and the host API already spans Wayland and the control socket (docs/horizon.md) |
 
 ## Open questions
 

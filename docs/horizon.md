@@ -102,20 +102,42 @@ WGSL render pipelines (`register_render_pipelines`, `assets/<ns>/shaders/pipelin
 
 ## Input hooks
 
-All in `crates/horizon-mod-vocab/src/hooks/` [HORIZON-API]:
+All in `crates/horizon-mod-vocab/src/hooks/`, and the generated event structs in `mod_api_generated.rs` [HORIZON-API]:
 
-| Hook | Behaviour |
-| --- | --- |
-| `input_key(key, layout_key, raw_code, action, modifiers)` | Listen only, not cancellable. Fires after window handling, including shortcuts and repeats. |
-| `key_mapping_pre(mapping, pressed, canceled)` | Cancels a physical key or button for a gameplay mapping. Only with no screen open, not for controllers. |
-| `mouse_button_pre(button, pressed, modifiers, canceled)` | Cancellable, on any screen. A cancel skips dispatch and post. |
-| `mouse_button_post` | After dispatch. |
-| `mouse_scrolling` | Cancellable gameplay scrolling. |
-| `mouse_grab_pre` | Cancel to keep the pointer free. |
-| `player_turn` | Look delta in Entity.turn units (0.15 degrees). Can be redirected or cancelled. Fires when the view turns. |
-| `movement_input` | Mutable movement axes and flags. |
-| `screen_*_pre` | Key, char, mouse button, drag and scroll events for an open mod screen. |
-| `controller_look`, `controller_move` | Controller replace hooks, native only. |
+| Hook | Generated signature and event fields | Behaviour |
+| --- | --- | --- |
+| `input_key` | `fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>)`; `InputKeyEvent { key: &str, layout_key: Option<&str>, raw_code: u32, action: KeyAction, modifiers: u32 }` | Listen only, not cancellable. `KeyAction` is `Release`, `Press` or `Repeat`. Fires after window handling, including shortcuts and repeats. |
+| `key_mapping_pre` | `fn key_mapping_pre(&self, host: &mut dyn ClientHost, event: &mut KeyMappingPreEvent<'_>) -> Flow`; `KeyMappingPreEvent { mapping: &str, pressed: bool, cancelled: bool }` | Cancels a physical key or button for a gameplay mapping. Only with no screen open, not for controllers. |
+| `mouse_button_pre` | `fn mouse_button_pre(&self, host: &mut dyn ClientHost, event: &mut MouseButtonPreEvent) -> Flow`; `MouseButtonPreEvent { button: i32, pressed: bool, modifiers: u32, cancelled: bool }` | Cancellable, on any screen. A cancel skips dispatch and post. |
+| `mouse_button_post` | `fn mouse_button_post(&self, host: &mut dyn ClientHost, event: &mut MouseButtonPostEvent)`; `MouseButtonPostEvent { button: i32, pressed: bool, modifiers: u32 }` | After dispatch, including a screen handler's early return. |
+| `mouse_scrolling` | `fn mouse_scrolling(&self, host: &mut dyn ClientHost, event: &mut MouseScrollingEvent) -> Flow`; `MouseScrollingEvent { scroll: [f64; 2], accumulated: [i32; 2], buttons: [bool; 3], cursor: [f32; 2], modifiers: u32, cancelled: bool }` | Cancellable gameplay scrolling. |
+| `mouse_grab_pre` | `fn mouse_grab_pre(&self, host: &dyn ClientHost, event: &mut MouseGrabPreEvent) -> Flow`; `MouseGrabPreEvent { cancelled: bool }` | Fires once per free-to-grabbed change, not for a release. Cancel to keep the pointer free. |
+| `player_turn` | `fn player_turn(&self, host: &dyn ClientHost, event: &mut PlayerTurnEvent) -> Flow`; `PlayerTurnEvent { xo: f64, yo: f64, cancelled: bool }` | The look delta in raw mouse units, 0.15 degrees each after the game's scaling. Can be redirected or cancelled. Fires every frame, mostly with zero delta. |
+| `movement_input` | `fn movement_input(&self, host: &dyn ClientHost, event: &mut MovementInputEvent)`; `MovementInputEvent { forward: f32, strafe: f32, jump: bool, sneak: bool, forward_key: bool, backward_key: bool, left_key: bool, right_key: bool, sprint: bool }` | Mutable movement axes and flags, before they are applied. |
+| `screen_*_pre` | `screen: &ScreenView<'_>` plus the event's fields; the `ScreenView` is `{ id, menu, title, rect, slots, mouse, partial_tick }` | Key, char, mouse button, drag and scroll events for an open screen, the game's or a mod's. `screen.id` is `"mod"` for a mod screen. |
+| `controller_look`, `controller_move` | Replace contracts `turn` and `movement` | Controller replace hooks, native only. |
+
+Dispatch order, from the hook docs and the client source [HORIZON-API]:
+
+* `key_mapping_pre` runs before the game acts on a physical key or mouse button, after the window's own shortcuts, and only while playing with no screen open. A cancelled press is dropped for every mapping bound to the input, and a release cannot be cancelled.
+* `mouse_button_pre` runs before normal dispatch on any screen; an accepted event gets `mouse_button_post` after dispatch. Synthetic pad and focus clicks skip both.
+* The screen `_pre` hooks run after the window's shortcuts while a screen is open. A key cancel stops the screen's own handling of that key: a mod screen that cancels Escape keeps itself open. The separate typed-character event is not cancelled with it.
+* `input_key` runs after the key finished handling, so it sees keys a screen consumed. It is not cancellable.
+* `player_turn` runs from the look path, before the turn is applied. `mouse_grab_pre` runs only for a free-to-grabbed change.
+
+Runtime probe, 2026-12-15, headless KWin virtual session driven by the game's control socket (`probes/native-runtime/src/input.rs`):
+
+* `input_key` fires for control-socket keys too (e, w, p, space, q, Escape), including keys a screen consumed, with `layout_key` set to the same name and `modifiers=0`.
+* `key_mapping_pre` never fired for control-socket keys, including `key.inventory`, `key.forward` and `key.jump`. The client calls it only from the window `KeyboardInput` path, so agent input cannot reach it. Physical keys were not available in the headless session. *(unverified for physical keys)*
+* `mouse_button_pre` and `mouse_button_post` fire for agent `click-at` and `drag-at`, and the matching `screen_mouse_button_*` hooks follow.
+* `player_turn` fired 150 times in one run, nearly all `xo=0 yo=0`, so it is not "only when the view turns". A socket `mouse-move 200 0` arrived as `xo=200` and turned the view 30 degrees. `turn 30 0` changed yaw by 30 without a `player_turn` event.
+* `player_turn` did not fire once in 438 ticks while a mod screen was open. This answers the earlier unknown: no.
+* With a mod screen open, `mod_screen_mouse_motion` returned `Some([0, 0])`, and `mod_screen_grab_pointer(mod_id, true)` returned true with the window focused and put the cursor at the window centre. The control socket refuses `mouse-move` while a mod screen is open, so raw motion accumulation was not exercised. *(unverified)*
+* `screen_key_pressed_pre`, `screen_mouse_button_pressed_pre`, `screen_mouse_button_released_pre`, `screen_mouse_dragged_pre` and `screen_mouse_scrolled_pre` all fire for agent input over a mod screen, with `screen.id == "mod"`.
+* A registered mapping appears in the Controls data: `all_keybinds()` returned owner `ukmc_runtime_probe`, id `probe`, key and default `key.keyboard.p`, context `Universal`, category `probe` and label `probe key`. Control-socket keys did not set its `is_down` or `consume_click`. *(physical behaviour unverified)*
+* Cancelling `mouse_button_pre` for an agent `click-at` produced the pre event with `cancelled` set and no `mouse_button_post` and no `screen_mouse_button_pressed_pre`: a cancel skips dispatch and post, as documented.
+* With `mouse_grab_pre` cancelling, `mod_screen_grab_pointer(mod_id, true)` returned false with the window focused and the cursor stayed at `[0, 0]`, and `set_mouse_grabbed(true)` also returned false with the pointer free. Without the cancel the mod screen grab returned true and the cursor moved to the window centre.
+* Cancelling `screen_key_pressed_pre` for Escape kept the mod screen open, while an uncancelled Escape closed it. A mod screen that cancels Escape traps the player in it, so the picture overlay must leave Escape alone or close itself.
 
 `ClientHost` input calls: `cursor()`, `mouse_grabbed()`, `set_mouse_grabbed(grabbed)` (asks `mouse_grab_pre`, no screen open), `is_down(mod_id, id)`, `consume_click(mod_id, id)`, `mod_key(mod_id, name)`, `mapping(name)`, `mapping_physical_down(name)`, `is_key_down(key)`, `modifiers()`, `playing()`, `millis()`, `clipboard_text()` and `set_clipboard_text()` (native only), and `window_focused()` [HORIZON-API].
 
@@ -124,7 +146,7 @@ Known gaps from the API read:
 * There is no focus hook. Read `window_focused()` or the `focused` field of `gui_render_post`.
 * Keys not bound to a mapping have no in-world cancel hook.
 * No raw in-world mouse motion hook without a screen was found. Use `player_turn` when the view turns, or open a mod screen and use `mod_screen_mouse_motion`.
-* Registered mod key mappings come from `register` in the mod API crate. The exact details were not checked in the first pass.
+* A mod key mapping is registered in `register` with `Registrar::register_key_mapping(KeyRegistration::new(id, key).label(...).modifiers(...).category(...).context(...))`. `KeyRegistration` has `id`, `label`, `key`, `modifiers`, `category` and `context`, and the id is unique per mod (ASCII letters, digits, `_`, `.` and `-`). Read it with `is_down(mod_id, id)`, `consume_click(mod_id, id)` and `mod_key(mod_id, id)`, and rebind it with `set_keybind(owner, id, key, modifiers)` [HORIZON-API].
 
 ## Player control and camera
 
@@ -178,6 +200,5 @@ Separately, the game has a local control socket for AI agents described in `docs
 
 * Whether `CameraDrawContext::sprite` can ever resolve a dynamic texture at runtime. Its doc comment says it takes the game's 2D atlas, and the probe could not trigger `block_screen_effect_draw` without a fire, water or block effect. *(unverified)*
 * Whether the texture probe behaves the same when loaded as a launcher-built native mod. The launcher installed here is 0.2.109, which refuses the Dec 13 SDK (`calls.json: unknown asset kind "calls"`), so the probe ran through the in-repo host example and the mod crate was checked against the pinned SDK source instead.
-* Exact event struct fields from the generated API, including `GuiRenderPostEvent.batch`, `focused` and `gui_hidden`, and the mod key mapping registration shape. *(unverified)*
 * Whether `player_turn` fires while a mod screen is open. *(unverified)*
 * How to render a full-window picture within the 1024 pixel and 4 MiB dynamic texture limits. See [docs/design.md](design.md).
