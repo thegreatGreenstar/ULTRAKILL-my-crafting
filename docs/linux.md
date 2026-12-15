@@ -8,6 +8,7 @@
 * [The ULTRAKILL plugin](#the-ultrakill-plugin)
 * [The Horizon side](#the-horizon-side)
 * [Input and focus](#input-and-focus)
+* [Packages](#packages)
 * [Development machine](#development-machine)
 
 How Linux works for this project, what upstream users found and what still needs testing.
@@ -61,6 +62,37 @@ The Horizon mod replaces the Fabric half. The render and input constraints are i
 ## Input and focus
 
 Upstream switches ULTRAKILL's physical keyboard and mouse off while V1 owns the input, feeds virtual devices through Unity's Input System, and checks whether its own window is in the foreground [UKP-HOW], [UKP]. Under Proton those Win32 window calls still run through Wine, so they may work. That is unverified until a Linux smoke test with the real game.
+
+## Packages
+
+The minimum to build and run here. The Linux names are the ones Horizon's CI installs on Ubuntu [HORIZON].
+
+**Linux**
+
+| Need | Packages |
+| --- | --- |
+| Rust and build tools | `build-essential`, `pkg-config`, `cmake`, Rust 1.95 or newer |
+| Horizon build headers | `libasound2-dev`, `libudev-dev`; the launcher also needs `libxkbcommon-x11-dev`, `libwayland-dev`, `libx11-xcb-dev`, `libfontconfig-dev`, `libvulkan-dev` |
+| Horizon run | `mesa-vulkan-drivers`, `libvulkan1`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libx11-6`, `libxcursor1`, `libxrandr2`, `libxi6`, `libxinerama1`, `libgl1`, `libegl1`, `libasound2t64`, `libudev1` |
+| Display | a Wayland compositor; `kwin_wayland --virtual` for a headless run (see [docs/testing.md](testing.md#headless-runs)) |
+| Plugin build | the .NET SDK |
+| Documentation checks | `python3` |
+
+On Arch the same libraries come from `base-devel`, `pkgconf`, `cmake`, `alsa-lib`, `systemd-libs` (libudev), `vulkan-icd-loader`, `mesa`, `libxkbcommon`, `libx11`, `libxcursor`, `libxrandr`, `libxi`, `libxinerama`, `libglvnd`, `fontconfig`, `wayland`, `libxcb`, `python` and `dotnet-sdk`.
+
+**Windows**
+
+| Need | Packages |
+| --- | --- |
+| Rust | Rust stable with the MSVC target |
+| Build tools | Visual Studio C++ build tools and the Windows SDK; LLVM/Clang on `PATH`, which `ring` needs, at least for ARM64 |
+| Horizon run | a GPU driver with Vulkan |
+| Display | the ordinary Win32 window, with no headless compositor |
+| Control socket | TCP on localhost with a token, not a Unix socket |
+| Plugin build | the .NET SDK |
+| Documentation checks | `python3` |
+
+Horizon's CI installs no Windows package manager (vcpkg or choco) for the client, so the MSVC tools plus the GPU driver are the set. The launcher's Windows GUI needs are not confirmed. The ARM64 requirements are in Horizon's `docs/windows-arm64.md` [HORIZON].
 
 ## Development machine
 

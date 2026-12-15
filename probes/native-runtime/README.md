@@ -8,7 +8,9 @@ depends on, on Linux:
 * a loopback TCP listener and client exchange bytes on `127.0.0.1`,
 * a child process spawns and its output is read,
 * dynamic RGBA textures upload and draw on the documented routes, within measured
-  size and budget limits.
+  size and budget limits,
+* input hooks log their events, a mod key mapping registers, and a mod screen
+  grabs the pointer.
 
 It uses only the Rust standard library and the Horizon mod API. It declares no
 native permission (`http`, `world_control` or `level_reset`), because it uses no
@@ -21,13 +23,27 @@ operating-system calls.
 | --- | --- |
 | `horizon-mod.toml` | Mod identity and the Horizon and mixins pins |
 | `Cargo.toml` | Depends on the pinned SDK's `horizon-mod-api` |
-| `src/lib.rs` | The hooks: the OS probe once at setup, the texture probe on tick and draw |
+| `src/lib.rs` | The hooks: the OS probe once at setup, the texture and input probes on tick, draw and input |
+| `src/input.rs` | The input hook, mod key mapping, pointer grab and mod screen probe |
 | `src/probe.rs` | The OS probe itself, with no Horizon dependency |
 | `src/texture.rs` | The dynamic texture, limit, draw route and frame cost probe |
 
 `src/probe.rs` is shared with the in-repo host example used for the runtime proof.
-`src/texture.rs` is shared the same way, so the log comes from the same code the mod
-ships.
+`src/texture.rs` and `src/input.rs` are shared the same way, so the log comes from the
+same code the mod ships.
+
+## Needs
+
+Only what the run actually uses:
+
+* Rust and `cargo`, at the pinned SDK's `rust-version` or newer.
+* A Horizon checkout at the pinned commit, built once, plus prepared 26.3 resources
+  from a game install (`horizon-prepare`).
+* A Wayland compositor. `kwin_wayland --virtual` gives a display-free one; a normal
+  desktop session works too.
+* Optional: `horizon-ctl` from the same checkout for the control socket, and
+  ImageMagick plus `libjxl` only to inspect the screenshot evidence.
+* Python 3 for the documentation checks.
 
 ## Run
 
@@ -72,6 +88,27 @@ The draw layout comes from `DrawContext::size()` only: the image is a quarter of
 short side, the marker an eighth and the border a 160th, so nothing assumes a window
 size or a GUI scale. The sizes measured across window sizes and GUI scales are in
 [docs/horizon.md](../../docs/horizon.md#drawing-overlays).
+
+The same example includes `src/input.rs`. Its switches:
+
+| Variable | Effect |
+| --- | --- |
+| `INPUT_PROBE_SCENARIO=screen` | Open a mod screen at `INPUT_PROBE_OPEN_TICK` (default 100), grab the pointer at `INPUT_PROBE_GRAB_TICK` (140) and close it at `INPUT_PROBE_CLOSE_TICK` (900) |
+| `INPUT_PROBE_CANCEL=a,b` | Cancel the named hooks: a mapping name (`key.inventory`), `mouse`, `scroll`, a screen key (`key.keyboard.escape`), `grab`, `turn` or `move` |
+| `INPUT_PROBE_REBIND=1` | Rebind the probe mapping from P to L when its click is consumed |
+
+Set `TEXTURE_PROBE_SCREEN_AT=4294967295` in an input run so the texture probe does not
+open its own screen first. Drive the run from outside with the game's control socket
+(`--control-socket PATH`): `horizon-ctl --socket PATH key w down`, `mouse-move 200 0`,
+`click-at X Y`, `key esc tap` and so on. The socket is the neutral route: it needs no
+compositor-specific protocol, so any contributor can repeat a run.
+
+The socket cannot supply physical window keys or raw pointer motion. The same probe
+was run on a desktop session with a physical keyboard and mouse to cover them:
+`key_mapping_pre`, all three mouse buttons, and `mod_screen_mouse_motion` accumulation
+while the pointer was grabbed. A contributor with a physical seat can repeat that run
+with the same switches. The results are in
+[docs/horizon.md](../../docs/horizon.md#input-hooks).
 
 Screenshots go through `ClientHost::request_screenshot`, the game's own F2 path, so
 the probe does not depend on a compositor capture protocol. The files land in the
