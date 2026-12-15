@@ -67,7 +67,7 @@ For the maintainer: the picture transport between the ULTRAKILL plugin and the H
 * (b) Platform shared memory with `memmap2` (POSIX shared memory on Linux, named mapping on Windows) and a small TCP control channel. Fast, but more platform code.
 * (c) Start with (a), keep the frame header neutral, and switch to (b) when profiling shows it matters.
 
-Chosen on 2026-12-15: **(b)**, with one refinement. The frame mapping is backed by an ordinary file both sides can open, not POSIX shared memory or a Win32 named mapping: only a file path is shared across the native-Horizon to Proton-ULTRAKILL boundary, and upstream's named mapping needed both sides in one prefix (issue 49). The control channel stays loopback TCP, which is also what Windows uses. The reason and the rest of the design are in [docs/design.md](design.md#transport-and-protocol) and its decisions log.
+Chosen on 2026-12-15: **(b)**, with one refinement. The frame mapping is backed by an ordinary file both sides can open, not POSIX shared memory or a Win32 named mapping: only a file path is shared across the native-Horizon to Proton-ULTRAKILL boundary, and upstream's named mapping needed both sides in one prefix (issue 49). The file lives on a RAM-backed filesystem (tmpfs on Linux, a pagefile-backed mapping on Windows), so frame traffic never reaches the disk or wears it. The control channel stays loopback TCP, which is also what Windows uses. The reason and the rest of the design are in [docs/design.md](design.md#transport-and-protocol) and its decisions log.
 
 Separately, the picture upload route into Horizon:
 
