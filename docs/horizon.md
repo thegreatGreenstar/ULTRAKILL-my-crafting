@@ -204,6 +204,6 @@ Separately, the game has a local control socket for AI agents described in `docs
 ## Unknowns to verify
 
 * Whether `CameraDrawContext::sprite` can ever resolve a dynamic texture at runtime. Its doc comment says it takes the game's 2D atlas, and the probe could not trigger `block_screen_effect_draw` without a fire, water or block effect. *(unverified)*
-* Whether the texture probe behaves the same when loaded as a launcher-built native mod. The launcher installed here is 0.2.109, which refuses the Dec 13 SDK (`calls.json: unknown asset kind "calls"`), so the probe ran through the in-repo host example and the mod crate was checked against the pinned SDK source instead.
+* Whether the probe behaves the same when loaded as a launcher-built native mod. The launcher installed here is 0.2.109, which refuses the Dec 13 SDK (`calls.json: unknown asset kind "calls"`). A launcher built from the pinned checkout (0.2.0) gets through the prebuilt-game check, but `native-build` then needs a `Cargo.lock` in the mod folder, which the `cargo-horizon-mod` SDK packaging normally creates and that tool is not installed here. So the probe ran through the in-repo host example, and the mod crate was checked against the pinned SDK source instead.
 * Whether `player_turn` fires while a mod screen is open. *(unverified)*
 * How to render a full-window picture within the 1024 pixel and 4 MiB dynamic texture limits. See [docs/design.md](design.md).
