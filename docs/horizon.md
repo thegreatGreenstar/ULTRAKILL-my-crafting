@@ -64,6 +64,8 @@ Method names were checked in the API crate. Several hook comments still say `nat
 
 `quad` has no texture coordinates. A textured picture is drawn with `sprite` and a dynamic texture.
 
+`GuiRenderPostEvent` has three fields: `batch: &mut dyn DrawContext`, `gui_hidden: bool` and `focused: bool`. The last two are the only focus read in a draw hook, since there is no focus hook.
+
 The texture probe measured the two GUI routes on Linux. `DrawContext::sprite` drew a 64x64 dynamic image in `gui_render_post` (returned true) and in `screen_render_post` of a screen opened with `mod_screen_open` (also true). With `render_frame` returning `Flow::Cancel` for `gui_only`, the screen still drew and the world did not. The camera-space route was not exercised: `block_screen_effect_draw` is the only hook that carries a `CameraDrawContext`, and it did not fire in the probe runs, which had no fire, water or block effect.
 
 The same probe at several window sizes and GUI scales shows that the layout follows `DrawContext::size()` and nothing else. The window was 2x-scaled, so the framebuffer is twice the asked size, capped by the output's work area.
@@ -141,7 +143,7 @@ Runtime probe, 2026-12-15, headless KWin virtual session driven by the game's co
 
 `ClientHost` input calls: `cursor()`, `mouse_grabbed()`, `set_mouse_grabbed(grabbed)` (asks `mouse_grab_pre`, no screen open), `is_down(mod_id, id)`, `consume_click(mod_id, id)`, `mod_key(mod_id, name)`, `mapping(name)`, `mapping_physical_down(name)`, `is_key_down(key)`, `modifiers()`, `playing()`, `millis()`, `clipboard_text()` and `set_clipboard_text()` (native only), and `window_focused()` [HORIZON-API].
 
-Known gaps from the API read:
+Input details and gaps:
 
 * There is no focus hook. Read `window_focused()` or the `focused` field of `gui_render_post`.
 * Keys not bound to a mapping have no in-world cancel hook.
