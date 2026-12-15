@@ -1,0 +1,80 @@
+<!-- SPDX-License-Identifier: MIT -->
+# Testing and quality checks
+
+## Index
+
+* [What runs today](#what-runs-today)
+* [Checks planned with code](#checks-planned-with-code)
+* [Test levels](#test-levels)
+* [Development machine](#development-machine)
+* [No game content in tests](#no-game-content-in-tests)
+* [Platform matrix](#platform-matrix)
+* [Reporting](#reporting)
+
+## What runs today
+
+No mod code exists. The documentation checks run in CI and locally:
+
+```sh
+python3 -m unittest discover -s tests -p 'test_*.py'
+python3 tools/ci/check_docs.py --strict
+```
+
+`tools/ci/check_docs.py` checks:
+
+* required root files exist,
+* every `docs/*.md` starts with the MIT SPDX line and has an H1 title and an `## Index` section,
+* every docs file appears in the README Contents table,
+* relative links and heading anchors resolve,
+* every bracketed citation key exists in [docs/refs.md](refs.md) and no key is defined twice,
+* every skill under `.opencode/skills/` has `name` and `description` frontmatter and a kebab-case directory name.
+
+`tests/test_check_docs.py` covers the checker with small fixture repositories, including a failing case for each rule.
+
+## Checks planned with code
+
+These commands are targets. Add each one here and to `AGENTS.md` when its project exists.
+
+* Horizon mod tool: `cargo horizon-mod new <path> --template native`, `cargo horizon-mod build`, `cargo horizon-mod check target/horizon-mod/<id>.hmod`, and `cargo horizon-mod run -- --resources <dir>` [HORIZON-MOD].
+* Rust native mod: `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test`.
+* Horizon API reference: `cargo doc -p horizon-mod-api --no-deps` against the pinned Horizon checkout.
+* C# plugin: `dotnet build` against the assemblies in the local ULTRAKILL `Managed` folder or against stubs in tests.
+* Protocol: shared schema fixtures and round-trip tests on both halves.
+* Documentation: the checks above, extended when `docs/protocol.md` appears.
+
+## Test levels
+
+1. **Pure logic tests.** Serialization, version negotiation, input mapping, state snapshots, frame sizing and coordinate conversion run with no game.
+2. **Fake peer tests.** A fake Horizon client and a fake ULTRAKILL plugin exchange messages over loopback and over the frame transport. Upstream has `tools/fake_mc.py` and `tools/fake_uk.py` as prior art [UKP-HOW].
+3. **Native mod load test.** A minimal Horizon native mod builds, installs into a local launcher profile and logs a start and stop message. This proves the toolchain and the process and socket calls.
+4. **Horizon overlay probe.** A generated RGBA image is uploaded with `create_dynamic_texture` in `client_tick_post` and drawn with `sprite` in `gui_render_post` and in a `mod_screen_open` screen with `screen_render_post`. Measure the real size and budget limits and the frame cost.
+5. **Linux game smoke test.** On Linux, Horizon runs natively and ULTRAKILL runs under Proton with BepInEx. Start a flat world, V1 drops in, movement and one weapon work, F7 returns to Steve.
+6. **Feature parity tests.** One manual checklist item per upstream feature, recorded in the change or issue.
+
+## Development machine
+
+The maintainer's Linux machine, observed on 2026-12-15. Full notes are in [docs/linux.md](linux.md#development-machine).
+
+* ULTRAKILL: `~/games/SteamLibrary/steamapps/common/ULTRAKILL/`, Steam build id `22957324`, run under Proton `proton-cachyos-slr` in prefix `~/games/SteamLibrary/steamapps/compatdata/1229490`.
+* BepInEx via Flatpak r2modman: `~/.var/app/com.github.ebkr.r2modman/config/r2modmanPlus-local/ULTRAKILL/profiles/Default`, BepInExPack 5.4.2305. The Steam launch option already sets `WINEDLLOVERRIDES="winhttp,version=n,b"` and starts through r2modman's wrapper.
+* Managed assemblies for builds: `~/games/SteamLibrary/steamapps/common/ULTRAKILL/ULTRAKILL_Data/Managed`.
+* Horizon: `~/.local/share/horizon` and `~/.local/share/horizon-launcher`, nightly builds from 2026-10-30 and 2026-12-13 installed.
+* Horizon source checkout used for the API read: `/tmp/opencode/horizon` at commit dd042ad, temporary and not part of the repository.
+
+Scripts take these paths as options or environment variables. Do not hardcode them in committed files.
+
+## No game content in tests
+
+Tests never commit Minecraft jars, ULTRAKILL files, extracted textures, sounds, models, font atlases or rendered game frames. Fixture frames are generated small images. Real game runs use paths supplied by the developer at run time and stay out of the repository.
+
+## Platform matrix
+
+| Platform | Role | Status |
+| --- | --- | --- |
+| Linux x86-64 | First priority, native Horizon plus Proton ULTRAKILL | Direction |
+| Windows 10 and 11 x64 | Supported after Linux works | Direction |
+| macOS | Horizon runs on macOS 12 or later [HORIZON], not a target until asked | Out of scope for now |
+
+## Reporting
+
+State which checks ran and which did not. A check that could not run because a game or Windows host is missing is reported as not run, not as passed. A silent failure is a bug.

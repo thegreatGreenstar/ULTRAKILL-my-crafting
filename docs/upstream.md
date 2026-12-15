@@ -1,0 +1,105 @@
+<!-- SPDX-License-Identifier: MIT -->
+# UKPassthrough upstream notes
+
+## Index
+
+* [What it is](#what-it-is)
+* [Requirements and limits](#requirements-and-limits)
+* [How the two halves fit](#how-the-two-halves-fit)
+* [Wire protocol](#wire-protocol)
+* [Picture path](#picture-path)
+* [Gameplay features](#gameplay-features)
+* [Linux in upstream](#linux-in-upstream)
+* [What to keep](#what-to-keep)
+* [What to replace](#what-to-replace)
+
+Reference notes for the behaviour this project ports. Facts are pinned to UKPassthrough tag 0.2.0, commit d38625e1c11359372708631931cd85232abd0ef3 [UKP].
+
+## What it is
+
+UKPassthrough, repository `xandermodsstuff-dot/ultrakill-minecraft`, lets a player open a normal Minecraft world as V1. ULTRAKILL runs hidden next to Minecraft and supplies the movement, weapons, arms and HUD. Minecraft supplies the world, blocks and mobs [UKP-README]. The licence is MIT, covering the project's own code only. The repository bundles Java-WebSocket 1.6.0 (MIT) and includes no game files.
+
+The tree has about 233 entries. The Minecraft half under `mc/` is a Fabric mod in Java 25 for Minecraft 26.3, with about 50 client classes, about 28 client mixins, about 20 shared server classes and about 24 more mixins. The ULTRAKILL half under `uk/` is a BepInEx 5 plugin in C# on .NET Framework 4.7.2 with Harmony, about 49 source files. Tools under `tools/` include build scripts and fake peers named `fake_mc.py`, `fake_uk.py` and `fake_guest.py`.
+
+## Requirements and limits
+
+From the upstream README [UKP-README]:
+
+* Windows only. "It hasn't been made for Mac or Linux."
+* Minecraft Java Edition 26.3 with Fabric Loader 0.19.3 or newer and Fabric API for 26.3.
+* ULTRAKILL on Steam with BepInEx 5, tested with the October 2026 Steam build 22957324.
+* A save that has finished the tutorial and has the Revolver.
+* Both games on one PC. They talk only on 127.0.0.1. In multiplayer each player runs their own ULTRAKILL next to their own Minecraft.
+* The two halves must match versions. A mismatch in the link protocol warns in chat and log, while the picture layer hard-errors on version mismatch.
+* Port 25600 is the default, with `-Dukpassthrough.port` and a plugin config `Port` to change it.
+* Essential or e4mc are needed only for hosting or joining multiplayer.
+
+## How the two halves fit
+
+The Minecraft half runs a WebSocket server on 127.0.0.1:25600 and the ULTRAKILL plugin connects as a client, retrying once a second [UKP-HOW]. The Fabric mod installs both server and client mixins, including camera, renderer, mouse, keyboard and entity renderer hooks. The plugin uses Harmony patches and a persistent runner object to drive ULTRAKILL.
+
+Documented stages from the upstream how-it-works page [UKP-HOW]:
+
+1. The two games find each other on loopback and exchange pings and messages.
+2. Once a Minecraft world is open, ULTRAKILL loads an emptied Sandbox. Blocks around the player become solid ULTRAKILL ground and V1 drops onto the player's spot.
+3. The player plays in Minecraft's window. Keys and mouse drive V1 with ULTRAKILL's movement. Minecraft renders from V1's camera. F7 switches between V1 and plain Steve.
+4. V1's arms, weapons, shots, effects, HUD and crosshair are drawn into Minecraft's picture, occluded by Minecraft blocks.
+5. Every ULTRAKILL weapon, punch and explosion hurts Minecraft mobs with blood, headshots, style, drops and experience. Mobs fight back and can be parried.
+6. Later rounds added block breaking, inventory items in V1's hand, ULTRAKILL enemies in the world, Steve mode with fighting, settings menus and online multiplayer.
+
+## Wire protocol
+
+* Link protocol version 35 in `UkLink.java` and `Link.cs` [UKP-HOW].
+* Multiplayer custom payload protocol version 5 in `ModNet.java`, with size caps of 30 KB to the server and 1 MB to the client.
+* JSON control messages shaped `{"t": ...}` with about 50 message types, covering camera, lights, hits, parry, explosions, input and state sync.
+* Block changes travel as binary 16x16x16 section messages: a type byte, section coordinates, a kind, shapes and 4096 indices, fluids and traits.
+* Input forwarding carries SDL scancodes and small control messages for keys, buttons, movement and reset from Minecraft to ULTRAKILL.
+
+## Picture path
+
+The plugin writes rendered frames into Win32 named shared memory `Local\UKPassthroughFrame`, magic `UKPF` version 4, with three slots and RGBA plus stain and oil planes in premultiplied form. The Fabric mod maps that memory with `CreateFileMappingW` and `MapViewOfFile` through Java's foreign function API, tracks a frame number for sync, and draws the picture with a custom fragment shader `ultrakill_picture.fsh` [UKP-HOW]. This is the main Windows-only part of the mod.
+
+## Gameplay features
+
+The upstream README lists [UKP-README]:
+
+* V1 movement: dash, slide, slam, wall jumps and rocket riding.
+* Every weapon and variation, on-gun displays, coins and ricochets.
+* Arms: Feedbacker, Knuckleblaster and Hook.
+* Parry system for melee hits and projectiles with a warning star.
+* Dual wield, style meter and P, and the Terminal shop block.
+* Third-person Clash mode with a spin attack.
+* Minecraft items in V1's hand, inventory through Tab, block placing and mining.
+* Explosions that break blocks, a slam that cracks dirt and glass, and a Jackhammer that mines.
+* ULTRAKILL enemies spawned in creative with the Sandbox arm and fighting Minecraft mobs.
+* Steve mode on F7, where ULTRAKILL enemies stay and fight Steve.
+* Settings menu with progression, balance, safe building and potato mode.
+* Online multiplayer through LAN, Essential, e4mc or a Fabric server, version 0.2.0.
+
+## Linux in upstream
+
+The maintainer only has a Windows PC and says a Linux fix "would require rewriting it basically completely" [UKP-15]. Issue 49 gives a Proton recipe that puts both ULTRAKILL and Minecraft in one Wine prefix, and it works when both share the prefix [UKP-49]. Native Linux Minecraft with Proton ULTRAKILL fails to open `kernel32` for the picture overlay [UKP-15]. Issue 44 reports missing picture, unstable mouse and a floating V1 on Arch, and issue 10 reports an overlay placement problem on Bazzite [UKP-44], [UKP-10].
+
+In the 0.2.0 plugin only three C# files call Win32: `SharedFrame.cs` (kernel32 named shared memory), `Window.cs` (user32 window stacking) and `InputFeeder.cs` (user32 foreground check) [UKP]. Everything else, including the `TcpClient` WebSocket link, is portable C#/.NET. The Linux plan is in [docs/linux.md](linux.md).
+
+## What to keep
+
+* Two-process split with the real ULTRAKILL game supplying V1.
+* F7-style V1 and Steve switch, plus Steve fallback for players without ULTRAKILL.
+* Own-copy asset policy and no game content in the repository.
+* The concept of fake peers for testing without running either game.
+* Loopback-only transport with a protocol version check.
+
+## What to replace
+
+* Fabric mod and Java mixins: replaced by a native Horizon Rust mod and Horizon hooks.
+* Win32 named shared memory and Java FFM mapping: replaced by a cross-platform frame transport.
+* Plugin `Window.cs` and `InputFeeder.cs` Win32 calls: made optional or replaced where Proton needs it.
+* Warp-on-mismatch link protocol behaviour: ours refuses mismatched halves for the whole link.
+* The both-in-one-Wine-prefix workaround from issue 49: not needed, because Horizon runs native on Linux [UKP-49].
+* Hard-coded Minecraft 26.3 Fabric build files: replaced by `horizon-mod.toml`, `Cargo.toml` and the Horizon manifest.
+* Six forms of upstream tooling tied to Windows paths and Gradle: replaced by Cargo and Python checks where possible.
+
+## Parity tracking
+
+The upstream feature list is the baseline for parity. Items are tracked in [docs/todo.md](todo.md). Nothing on the list is marked built until it works in Horizon.

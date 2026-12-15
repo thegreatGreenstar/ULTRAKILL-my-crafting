@@ -1,0 +1,166 @@
+<!-- SPDX-License-Identifier: MIT -->
+# Design
+
+## Index
+
+* [Shape of the system](#shape-of-the-system)
+* [Why a native Horizon mod](#why-a-native-horizon-mod)
+* [The Horizon half](#the-horizon-half)
+* [Picture path on Horizon](#picture-path-on-horizon)
+* [Input and state](#input-and-state)
+* [The ULTRAKILL half](#the-ultrakill-half)
+* [Transport and protocol](#transport-and-protocol)
+* [Settings and switching](#settings-and-switching)
+* [Security and trust](#security-and-trust)
+* [Threading](#threading)
+* [Decisions log](#decisions-log)
+* [Open questions](#open-questions)
+
+The project is in the documentation phase. This page records the intended architecture, the facts behind it and the choices still open. Everything marked proposed is not built. Horizon API details live in [docs/horizon.md](horizon.md), Linux details in [docs/linux.md](linux.md), and the upstream reference in [docs/upstream.md](upstream.md).
+
+## Shape of the system
+
+Two programs run on the same computer:
+
+```
+Horizon (Minecraft 26.3, native Rust mod)  <-->  ULTRAKILL (BepInEx C# plugin, Proton on Linux)
+```
+
+The player uses Horizon's window. The Horizon mod owns the overlay and window input, local state and the link. The ULTRAKILL plugin owns the real game: it reads V1 state, accepts input, sends rendered frames and applies mod-side changes to the game. This split follows UKPassthrough [UKP-README].
+
+## Why a native Horizon mod
+
+Horizon does not run Fabric mods. Its Java route carries only data and assets, and behaviour must be reimplemented [HORIZON-JAVA]. A native mod is a Rust crate that implements `mod_api::Hooks` and ships as an `.hmod` package [HORIZON-MOD]. Native code is not sandboxed [HORIZON-TRUST].
+
+## The Horizon half
+
+Proposed crate layout from the Horizon template [HORIZON-MOD]:
+
+```
+horizon-mod.toml    manifest: id, name, version, api = "0.2", [native] game = "26.3"
+Cargo.toml          depends on horizon-mod-api, library name mod_api
+src/lib.rs          Hooks implementation
+assets/             mod-owned assets only
+data/               mod-owned data only
+```
+
+Planned hook and host use, checked against the pinned API crate [HORIZON-API]:
+
+| Need | Hook or host call | Status |
+| --- | --- | --- |
+| Start and stop the link | `client_setup`, `client_stopping` | Proposed |
+| Poll snapshots and upload textures | `client_tick_post` with `&mut dyn ClientHost` | Proposed |
+| Draw HUD, meters, crosshair | `gui_render_post` with `DrawContext::fill`, `text`, `sprite`, `quad` | Proposed |
+| Full-window picture | `gui_render_post` overlay, or `mod_screen_open` with `screen_render_post` and `render_frame` cancel to `gui_only` | Open |
+| Read keys and mouse buttons | `input_key`, `key_mapping_pre`, `mouse_button_pre`, `mouse_scrolling` | Proposed |
+| Look and movement | `player_turn`, `movement_input`, `set_mapping_down`, `click_mapping` | Proposed |
+| Raw pointer motion and screen input | `mod_screen_open`, `mod_screen_grab_pointer`, `mod_screen_mouse_motion`, `screen_*` hooks | Proposed |
+| Drive local player | `set_local_player_velocity`, `set_local_rotation`, `set_local_player_on_ground` | Proposed |
+| Camera follow | `camera_pose`, `ClientHost::camera`, `set_camera_type`, `set_camera_entity` | Proposed |
+| Settings or shop screen | `mod_screen_open` | Proposed |
+| Entities for fights | server spawn hooks or `viewer_entity_spawn`, `viewer_entity_move`, `viewer_entity_remove` | Proposed |
+| Multiplayer shared state | typed custom payload channels | Proposed |
+
+Client position control is limited. The API read found no client-side position setter, teleport, fly or spectator setter. Movement is by velocity, look and vanilla input mappings. Full V1 movement comes from the picture and input link, not from teleporting the hidden Minecraft player around [HORIZON-API].
+
+## Picture path on Horizon
+
+Horizon draws a mod picture with dynamic RGBA textures and `DrawContext::sprite` [HORIZON-API].
+
+Hard limits from the modding guide [HORIZON-MOD]:
+
+* Longest side 1024 pixels.
+* 4 MiB of texture pixels per mod.
+* 1024 images.
+* Creation and updates need `&mut dyn ClientHost`, so they happen in `client_tick_post`, not in a draw hook.
+
+A 1920x1080 RGBA frame is 8.3 MB, twice the per-mod budget, and its longest side is above 1024. It cannot be uploaded whole. A 1024x576 RGBA frame is 2.36 MB and fits in one texture. The options:
+
+* (a) Render ULTRAKILL at 16:9 with a 1024-pixel longest side, for example 1024x576, send one RGBA frame and upscale with `sprite`. Simple and fast, lower pixel density than the window.
+* (b) Capture at a higher size and downscale on the plugin or mod side to fit before upload. Same single texture, extra CPU work.
+* (c) Tile the frame. The total 4 MiB budget still stops a full 1080p frame from being resident at once, so tiling needs a lower composite resolution or partial updates.
+* (d) Raw GPU access through the native, unstable `mod_render::render` module. Not recommended for the first version.
+
+For the maintainer: choose (a), (b) or (c). Recommendation is (a) first, then (b) if softness is visible, with the frame format kept independent of the transport and upload route.
+
+Two candidate ways to show V1's view:
+
+* **Full-screen overlay in `gui_render_post`.** The mod draws an opaque frame sprite over the world with the pointer grabbed and cancels gameplay mappings and mouse buttons. The world stays rendered underneath, which costs frames, but the screen is covered.
+* **Mod screen.** Open with `mod_screen_open`, return `Flow::Cancel` from `render_frame` so only HUD and screens draw over black, and draw the picture in `screen_render_post`. This frees the normal mouse for `mod_screen_mouse_motion` and `mod_screen_grab_pointer`, but Escape closes the screen unless intercepted.
+
+Normal Minecraft play with V1 HUD, arms and weapons drawn over the visible world uses `gui_render_post` primitives and small sprites. The existing Horizon modding docs do not cover a custom post-processing pass over the world. WGSL pipelines only draw world quads with block or item atlas sprites [HORIZON-API].
+
+## Input and state
+
+Upstream forwards SDL scancodes and control messages from Minecraft to ULTRAKILL and sends camera, movement and world state back [UKP-HOW].
+
+Horizon input facts [HORIZON-API]:
+
+* `input_key` is listen-only and fires for every key, including unbound keys.
+* `key_mapping_pre` can cancel gameplay mappings only while no screen is open.
+* `mouse_button_pre` is cancellable on any screen.
+* `player_turn` carries the look delta and can be redirected or cancelled.
+* `movement_input` exposes mutable movement axes.
+* A mod screen gives raw pointer motion through `mod_screen_mouse_motion` and the `screen_*` hooks.
+* A focus state is readable from `window_focused()` or the draw hook. There is no focus hook.
+* Mod key mappings are registered in `register`. The exact API shape still needs a check.
+
+So full capture of every key while playing in-world is not available through cancellable hooks alone. Keys bound to gameplay mappings, mouse buttons, look and movement are controllable. An open mod screen gives full pointer and key control but uses the screen path. The plugin's foreground check and virtual input devices also matter here.
+
+## The ULTRAKILL half
+
+A BepInEx 5 plugin for ULTRAKILL in C# on .NET Framework 4.7.2, same as UKPassthrough's `uk/src` [UKP]. UKPassthrough's plugin has about 49 C# source files covering the link, input forwarding, shared frames, sandbox spawning, enemies, mob fights, Steve mode, terminals and settings.
+
+For Linux, only three plugin files use Win32 calls [UKP]:
+
+* `uk/src/SharedFrame.cs` uses `kernel32.dll` named file mapping `Local\UKPassthroughFrame`. Replace it with our cross-platform frame transport.
+* `uk/src/Window.cs` uses `user32.dll` window enumeration and stacking. Keep it optional and test it under Proton.
+* `uk/src/InputFeeder.cs` uses `user32.dll` for a foreground window check. Replace the check with a signal from the mod or a config switch. Its Unity Input System virtual devices are portable.
+
+The rest is neutral C#/.NET plus a `TcpClient` WebSocket link. Details and the local Proton setup are in [docs/linux.md](linux.md).
+
+## Transport and protocol
+
+Upstream uses a WebSocket server on `127.0.0.1:25600` for JSON control messages and binary 16x16x16 block sections, plus a Win32 named shared memory frame for the picture [UKP-HOW].
+
+Our direction:
+
+* Loopback only, default port and override option TBD.
+* A control channel for JSON messages and a frame channel. The frame header names magic, protocol version, width, height, format and endianness.
+* A link protocol version handshake that refuses incompatible halves. Upstream warns and stays connected for the link protocol and hard-errors only the picture layer [UKP-HOW].
+* Upstream link protocol 35 and multiplayer ModNet protocol 5 are the reference baseline. Our protocol gets its own version and `docs/protocol.md` once message shapes are fixed.
+* Binary block sections may be carried as framed binary messages. Whether to keep upstream's exact section encoding is open.
+* The frame channel must fit a frame of at most 1024 pixels on the longest side and 4 MiB total if it feeds Horizon dynamic textures directly.
+
+## Settings and switching
+
+* F7 toggles V1 and vanilla Steve, as upstream does [UKP-README]. Horizon keeps the key inside its own key handling.
+* A settings screen uses `mod_screen_open` and lists transport options, key bindings and gameplay toggles.
+* In multiplayer, clients without ULTRAKILL need a defined fallback, as upstream uses plain Steve [UKP-README].
+
+## Security and trust
+
+Native Horizon mods and the companion plugin run with the user's rights [HORIZON-TRUST]. The link binds only loopback, checks its protocol version, caps message sizes and treats incoming data as untrusted. The mod never bundles or downloads game files.
+
+## Threading
+
+Horizon hooks take `&self` and must be `Send + Sync`. State goes behind a `Mutex` or atomics. Render hooks run on the render thread, tick hooks on the game thread. Link I/O runs on worker threads and publishes snapshots that `client_tick_post` and `gui_render_post` read. No Horizon client example uses threads or sockets yet, so this needs a runtime proof [HORIZON-API].
+
+## Decisions log
+
+| Date | Decision | Reason |
+| --- | --- | --- |
+| 2026-12-15 | Target a Horizon native mod, not the Java route | Horizon does not run Fabric mods and the Java route keeps only assets and data [HORIZON-JAVA] |
+| 2026-12-15 | Licence is MIT | Same as UKPassthrough [UKP], compatible with reuse, and keeps the Horizon API as an LGPL dependency |
+| 2026-12-15 | Keep the two-process design | Keeps the real game and its content out of the mod and the repository |
+| 2026-12-15 | On Linux, Horizon runs native and ULTRAKILL runs under Proton | Removes the Wine-prefix boundary that broke upstream's picture path [UKP-15], [UKP-49] |
+
+## Open questions
+
+* Does a native mod successfully create threads, spawn a child process and open a loopback socket at runtime?
+* Which picture route wins: `gui_render_post` full-screen overlay, or `mod_screen_open` with `render_frame` cancel and `screen_render_post`?
+* Frame size route: 1024x576 upscaled, downscale before upload, or tiles. See the options in [Picture path on Horizon](#picture-path-on-horizon).
+* How does the mod give ULTRAKILL full mouse and keyboard control in-world without losing Escape and inventory access? Register mod key mappings and test the cancel hooks.
+* Do the plugin's `Window.cs` and `InputFeeder.cs` Win32 calls work under Proton, or do they need replacement?
+* What coordinate and scale mapping converts Minecraft blocks and entities to ULTRAKILL units? Upstream has a `UnitsPerBlock` setting [UKP-HOW].
+* How is the mod packaged and published to the Horizon registry [HORIZON-MOD]?

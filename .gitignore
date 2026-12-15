@@ -1,0 +1,28 @@
+# Build output
+/target/
+**/*.rs.bk
+*.hmod
+.horizon/
+bin/
+obj/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Editors
+.idea/
+.vscode/
+
+# Game content must never enter git (see AGENTS.md)
+*.jar
+*.wad
+*.exe
+*.dll
+*.pdb
+*.pak
+*.bundle
+saves/
+dumps/
+frames/

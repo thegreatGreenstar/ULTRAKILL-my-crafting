@@ -1,0 +1,153 @@
+<!-- SPDX-License-Identifier: MIT -->
+# Horizon platform notes
+
+## Index
+
+* [What Horizon is](#what-horizon-is)
+* [Two mod routes](#two-mod-routes)
+* [Native mod anatomy](#native-mod-anatomy)
+* [Drawing overlays](#drawing-overlays)
+* [Dynamic textures and limits](#dynamic-textures-and-limits)
+* [Screens and world render](#screens-and-world-render)
+* [Input hooks](#input-hooks)
+* [Player control and camera](#player-control-and-camera)
+* [Threading](#threading)
+* [Processes and sockets](#processes-and-sockets)
+* [Build, probe and API reference](#build-probe-and-api-reference)
+* [Distribution](#distribution)
+* [Unknowns to verify](#unknowns-to-verify)
+
+Notes for building the native mod. Pinned to Horizon commit dd042ad894a32d0554d751fb52c9e02dbba43863 [HORIZON], checked 2026-12-15.
+
+## What Horizon is
+
+Horizon is "Minecraft 26.3, rewritten from scratch in Rust" [HORIZON]. It needs the user's own Minecraft: Java Edition 26.3 and ships no Minecraft files. The README lists Windows on x64 or ARM64, macOS 12 or later, and Linux on x86-64. The workspace sets `rust-version = "1.95"`. The licence is LGPL-3.0-or-later for original work, with a README note that code from before the move was MIT [HORIZON].
+
+## Two mod routes
+
+**Java route.** Fabric, Forge and NeoForge jars do not run directly in Horizon. Only data and assets carry over: blocks and items on vanilla shapes, recipes, loot tables, tags, models, textures, language files and structures. Code-defined behaviour does not carry over yet and must be reimplemented by hand [HORIZON-JAVA]. Manifest support exists for layering passive assets from an original jar [HORIZON-MOD].
+
+**Native route.** A native mod is a Rust crate that implements `mod_api::Hooks`. Native code runs unsandboxed with the player's rights [HORIZON-MOD], [HORIZON-TRUST]. A WebAssembly route exists in a sandbox but is not suitable for process or socket work [HORIZON-MOD].
+
+## Native mod anatomy
+
+From the modding guide [HORIZON-MOD]:
+
+* Scaffold with `cargo horizon-mod new <path> --template native`. The template lives in `crates/cargo-horizon-mod/template/native/`. Build with `cargo horizon-mod build`, which writes `target/horizon-mod/<id>.hmod`. Check with `cargo horizon-mod check`. Run with `cargo horizon-mod run -- --resources <dir>`.
+* The mod tool installs with `cargo install --locked --git https://github.com/horizon-rust/horizon cargo-horizon-mod`.
+* Files: `horizon-mod.toml` (the only source of id and version), `Cargo.toml` (depends on `horizon-mod-api`, library name `mod_api`, never on the game), `src/lib.rs`, `assets/`, `data/`, optional `icon.png`. `.horizon/sdk/` is fetched and not packed.
+* `Cargo.toml` uses `horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }`. Any `cargo horizon-mod` command fetches the SDK.
+* Manifest fields include `id`, `name`, `version`, `api = "0.2"`, `capabilities`, `[dependencies]`, `[properties]` and `[native]` with the game version and Horizon and mixin commit hashes. Permission flags under `[native]` include `http`, `world_control` and `level_reset`.
+* Code shape: `#[derive(Default)] struct Mod;` and `#[mod_api::horizon_mod] impl Hooks for Mod { ... }`. Only implemented methods are subscribed. Hooks are `&self` and must be `Send + Sync`.
+* `register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext)` handles registration, including mod key mappings. `RegistrationContext` exposes `dist()`, `game_version()`, `horizon_version()` and `game_tests_enabled()`.
+
+## Drawing overlays
+
+Method names were checked in the API crate. Several hook comments still say `native_fill` and `native_text`, which are engine-side names. The public methods on `DrawContext` are listed below [HORIZON-API].
+
+| Hook | What it gives |
+| --- | --- |
+| `gui_render_post` | Runs after the full GUI batch, including menus and the hidden HUD. Gives a `DrawContext` batch. Best place for HUD overlays. |
+| `render_gui_post` | In-HUD box hook after the minimap, with `corners`. |
+| `screen_render_post` | Draws a mod screen opened with `mod_screen_open`. |
+| `gui_layer_draw` and `register_gui_layers` | Named HUD layers with placement `BelowAll`, `Below`, `Above` or `AboveAll`. |
+| `block_screen_effect_draw` | Camera-space quad and sprite with the 2D atlas. Dynamic texture visibility there is unverified. |
+
+`DrawContext` in `crates/horizon-mod-vocab/src/host/draw.rs` has:
+
+* `fill(rect: [f32; 4], argb: u32)`
+* `quad(points: [[f32; 2]; 4], argb: u32)`
+* `sprite(name: &str, src: [f32; 4], dst: [f32; 4], tint: Option<u32>) -> bool`, which stretches the sprite into `dst`
+* `text(text: &str, at: [f32; 2], argb: u32, shadow: bool)`
+* `gui_paint(draws: &[GuiDraw])`
+* `size() -> [f32; 2]`
+
+`quad` has no texture coordinates. A textured picture is drawn with `sprite` and a dynamic texture.
+
+WGSL render pipelines (`register_render_pipelines`, `assets/<ns>/shaders/pipeline/<path>.wgsl`) draw only as world quads through `pipeline_quads` in `render_level_stage` or `submit_custom_geometry`. Their only texture is a block or item atlas sprite, not a dynamic texture. They are not a route for a full-screen frame [HORIZON-API].
+
+## Dynamic textures and limits
+
+`ClientHost` in `crates/horizon-mod-vocab/src/host/client_render.rs` exposes `create_dynamic_texture`, `update_dynamic_texture`, `free_dynamic_texture` and `dynamic_texture_budget` [HORIZON-API]. The guide is `docs/modding/src/how-to/client/dynamic-textures.md` [HORIZON-MOD].
+
+* Creating, updating and freeing need `&mut dyn ClientHost`, so call them from `client_tick_post` or another `&mut` host hook, not from a draw hook.
+* A draw hook receives `&dyn ClientHost`, so it can only draw textures created earlier.
+* Limits: longest side 1024 pixels (`TooLarge`), 4 MiB of pixels per mod (`OverBudget`), 1024 images. A 1024x1024 RGBA image fills the whole 4 MiB budget.
+* A 1920x1080 RGBA frame is 8.3 MB and cannot be held at once. 1024x576 RGBA is 2.36 MB and fits in one texture. Downscaling ULTRAKILL's output or tiling are the options.
+* Every update copies and uploads the pixels.
+* `ClientHost::mod_image(width, height, rgba)` is one shared 1024 pixel slot for all mods, drawn with `native_sprite`.
+
+## Screens and world render
+
+* `mod_screen_open(&mut self, mod_id: &str) -> bool` opens a screen of the mod over the world. The mouse is freed, Escape closes it, and a single-player game is not paused. It is refused on the title screen, in a book, sign or dialog, while loading, and off the window's own client. Draw it in `screen_render_post` after checking `ClientHost::mod_screen()`. Input uses the `screen_*` hooks. Related calls: `mod_screen_close`, `mod_screen_open_over_menu`, `mod_screen_grab_pointer(mod_id, grab)`, `mod_screen_mouse_motion(mod_id) -> Option<[f64; 2]>` in raw device units [HORIZON-API].
+* `render_frame` with contract `cancel` and output `gui_only`: returning `Flow::Cancel` presents only the normal HUD and screens over black, and world, camera extraction and hand render hooks do not run. This can put a black backdrop behind a mod screen.
+* `render_level_stage` stages AfterSky, AfterOpaqueBlocks, AfterTranslucentBlocks, AfterWeather and AfterLevel accept only lines, quads and pipeline quads, 4096 quads per view. There is no arbitrary-pixel world pass and no post-processing hook.
+* `render_frame_pre`, `render_frame_post` and `world_views` exist around and beside the normal frame [HORIZON-API].
+
+## Input hooks
+
+All in `crates/horizon-mod-vocab/src/hooks/` [HORIZON-API]:
+
+| Hook | Behaviour |
+| --- | --- |
+| `input_key(key, layout_key, raw_code, action, modifiers)` | Listen only, not cancellable. Fires after window handling, including shortcuts and repeats. |
+| `key_mapping_pre(mapping, pressed, canceled)` | Cancels a physical key or button for a gameplay mapping. Only with no screen open, not for controllers. |
+| `mouse_button_pre(button, pressed, modifiers, canceled)` | Cancellable, on any screen. A cancel skips dispatch and post. |
+| `mouse_button_post` | After dispatch. |
+| `mouse_scrolling` | Cancellable gameplay scrolling. |
+| `mouse_grab_pre` | Cancel to keep the pointer free. |
+| `player_turn` | Look delta in Entity.turn units (0.15 degrees). Can be redirected or cancelled. Fires when the view turns. |
+| `movement_input` | Mutable movement axes and flags. |
+| `screen_*_pre` | Key, char, mouse button, drag and scroll events for an open mod screen. |
+| `controller_look`, `controller_move` | Controller replace hooks, native only. |
+
+`ClientHost` input calls: `cursor()`, `mouse_grabbed()`, `set_mouse_grabbed(grabbed)` (asks `mouse_grab_pre`, no screen open), `is_down(mod_id, id)`, `consume_click(mod_id, id)`, `mod_key(mod_id, name)`, `mapping(name)`, `mapping_physical_down(name)`, `is_key_down(key)`, `modifiers()`, `playing()`, `millis()`, `clipboard_text()` and `set_clipboard_text()` (native only), and `window_focused()` [HORIZON-API].
+
+Known gaps from the API read:
+
+* There is no focus hook. Read `window_focused()` or the `focused` field of `gui_render_post`.
+* Keys not bound to a mapping have no in-world cancel hook.
+* No raw in-world mouse motion hook without a screen was found. Use `player_turn` when the view turns, or open a mod screen and use `mod_screen_mouse_motion`.
+* Registered mod key mappings come from `register` in the mod API crate. The exact details were not checked in the first pass.
+
+## Player control and camera
+
+All in `crates/horizon-mod-vocab/src/host/` [HORIZON-API]:
+
+* `set_local_rotation(yaw, pitch)` sends no packet directly, the client tick sends the look.
+* `set_local_player_velocity(velocity)` applies on the client without a packet and is normally called from `player_tick_pre`.
+* `set_local_player_on_ground(on_ground)` and `start_local_player_gliding()`.
+* `set_mapping_down(key, down)` and `click_mapping(key)` drive vanilla mappings such as `key.forward` and `key.jump`.
+* No client-side position setter, teleport, fly or spectator setter was found. `player_may_fly` and `player_is_spectator` are read-only.
+* `camera_pose` sets the drawn camera position and yaw and pitch. "Only the picture, the sound's listener and the billboards facing the camera follow it." Read it with `ClientHost::camera()`. Related calls: `set_camera_type`, `set_camera_entity`.
+
+## Threading
+
+Hooks take `&self` and must be `Send + Sync`. Mutable state goes in a `Mutex` or atomics. Render hooks run on the render thread. Tick listeners run on the game thread. A worker thread writing into shared state that a tick or draw hook reads is the intended pattern. No client example in the repository uses threads or sockets yet, so the runtime behaviour is unverified [HORIZON-MOD], [HORIZON-API].
+
+## Processes and sockets
+
+Horizon documents no host API to spawn a process or open a raw socket. Native code is unsandboxed with the player's rights [HORIZON-TRUST], so standard Rust `std::process::Command` and `std::net::TcpStream` are expected to work. That is an inference and is not tested yet. The first milestone proves both at runtime.
+
+Separately, the game has a local control socket for AI agents described in `docs/agent-control.md` [HORIZON]. It is not a mod API and is not part of this design.
+
+## Build, probe and API reference
+
+* API reference: `cargo doc -p horizon-mod-api --no-deps`. Event structs and `ClientHost` are generated at build time by `crates/horizon-mod-api/build.rs`.
+* Examples in the repository: `crates/horizon-mod-host/examples/native_gui_overlay_probe.rs` uses `camera_pose`, `render_gui_post`, `screen_render_post`, `gui_render_post` and `fill`. `native_waypoints.rs` uses `client_tick_post` with a `Mutex` and `render_level_stage`. `wind_burst_hook_probe.rs` was not read in the first pass.
+* In-repo probe without the launcher: `cargo run -p horizon-mod-host --example native_gui_overlay_probe -- --resources PATH --world OverlayProbe --creative --world-frames 120`. Build the checkout first [HORIZON-MOD].
+
+## Distribution
+
+* Registry site: https://playhorizon.dev/mods. Index data lives in the `horizon-rust/horizon-mods` repository [HORIZON-MOD].
+* Publish: `cargo horizon-mod check target/horizon-mod/<id>.hmod`, attach the `.hmod` to a GitHub release, and open a pull request to the registry repository. Versions are immutable.
+* Install from GitHub: `horizon-launcher mods add-github <url> --trust-native-code`. A local build uses `horizon-launcher native-build <path> --trust-native-code`.
+
+## Unknowns to verify
+
+* Whether `std::thread`, child process spawn and loopback sockets work at runtime inside a native client hook. *(unverified)*
+* Whether a dynamic texture drawn through `sprite` in `screen_render_post` and `gui_render_post` works as expected and what the real budget constants are. *(unverified)*
+* Whether `CameraDrawContext::sprite` can draw a dynamic texture. *(unverified)*
+* Exact event struct fields from the generated API, including `GuiRenderPostEvent.batch`, `focused` and `gui_hidden`, and the mod key mapping registration shape. *(unverified)*
+* Whether `player_turn` fires while a mod screen is open. *(unverified)*
+* How to render a full-window picture within the 1024 pixel and 4 MiB dynamic texture limits. See [docs/design.md](design.md).

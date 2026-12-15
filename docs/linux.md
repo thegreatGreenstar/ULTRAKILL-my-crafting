@@ -1,0 +1,74 @@
+<!-- SPDX-License-Identifier: MIT -->
+# Linux
+
+## Index
+
+* [Upstream Linux state](#upstream-linux-state)
+* [Our Linux approach](#our-linux-approach)
+* [The ULTRAKILL plugin](#the-ultrakill-plugin)
+* [The Horizon side](#the-horizon-side)
+* [Input and focus](#input-and-focus)
+* [Development machine](#development-machine)
+
+How Linux works for this project, what upstream users found and what still needs testing.
+
+## Upstream Linux state
+
+UKPassthrough is Windows-only as shipped. Its README states "Windows. It hasn't been made for Mac or Linux." [UKP-README].
+
+The maintainer answered a Linux overlay bug in issue 15: "I only have a windows pc, and i have no way of testing wether it works on any other device", and later "it would require rewriting it basically completely" [UKP-15]. No pull requests or extra branches exist.
+
+Users still got parts of it working:
+
+* **Issue 49** gives a Proton recipe. Install BepInEx and the plugin into ULTRAKILL under the same Wine prefix, set `WINEDLLOVERRIDES="winhttp=n,b" %command%` because Proton ignores BepInEx without it, then run Prism, a Windows JDK and Minecraft inside that same Wine prefix. The reporter says it "works superbly" on Nobara when both games share one prefix [UKP-49].
+* **Issue 44** reports Arch with Hyprland, native Prism Minecraft and Proton ULTRAKILL. The picture does not show, mouse input is unstable and V1 floats. The reporter suggests moving the whole link to WebSocket traffic on port 25600 and giving full control to the Minecraft side [UKP-44].
+* **Issue 15** shows the error from native Minecraft: `Cannot open library: kernel32` from the picture overlay [UKP-15].
+* **Issue 10** reports that on Bazzite everything works except overlay placement on the monitor [UKP-10].
+
+The lesson is that the break is the boundary between native Linux processes and the Wine prefix. The Win32 picture transport works only when both programs run in the same prefix.
+
+## Our Linux approach
+
+On Linux:
+
+* Horizon runs natively on Linux x86-64 [HORIZON].
+* ULTRAKILL runs its Windows build under Proton, with BepInEx 5 in the prefix, the same way BepInEx mods already run for this game.
+* The Horizon mod is a native Rust `.hmod` and talks to the plugin over a cross-platform local transport.
+* Minecraft never runs inside a Wine prefix. The issue 49 recipe is not needed.
+
+That removes the `kernel32` failure at the source. The picture path, input path and focus handling move into our own protocol and plugin code instead of Win32 shared memory [UKP-49], [UKP-15].
+
+## The ULTRAKILL plugin
+
+A scan of the 0.2.0 plugin sources under `uk/` found only three C# files with Win32 P/Invoke [UKP]:
+
+| File | Windows-bound code | Plan |
+| --- | --- | --- |
+| `uk/src/SharedFrame.cs` | `kernel32.dll` `CreateFileMappingW`, `MapViewOfFile`, `UnmapViewOfFile`, `CloseHandle` for the named mapping `Local\UKPassthroughFrame` (lines 36, 64, 70, 242-256) | Replace the whole class with the project's cross-platform frame transport. It is already isolated and owned by `Layering.cs`. |
+| `uk/src/Window.cs` | `user32.dll` `EnumWindows`, `GetWindowThreadProcessId`, `IsWindowVisible`, `GetClassNameW`, `SetWindowPos` to find `UnityWndClass` and stack the game window at the bottom (lines 67-113) | Test under Wine and Proton. Make the stacking optional, behind config, or replace with a portable focus helper. |
+| `uk/src/InputFeeder.cs` | `user32.dll` `GetForegroundWindow`, `GetWindowThreadProcessId` for `InForeground()` (lines 122-132) | Replace the foreground check with a signal from the Horizon mod or a config switch. The Unity Input System virtual keyboard and mouse in the same file are portable. |
+
+Everything else is neutral C#/.NET, Unity and BepInEx code. Log paths use `Paths.BepInExRootPath`. The link uses `TcpClient` WebSocket in `uk/src/WebSocketClient.cs` and `Link.cs`. The project file has Windows build paths only.
+
+The cross-process link already runs over loopback TCP, so the protocol direction does not depend on Windows.
+
+## The Horizon side
+
+The Horizon mod replaces the Fabric half. The render and input constraints are in [docs/horizon.md](horizon.md) and [docs/design.md](design.md). The key ones for Linux are none of the platform kind. The frame is drawn with Horizon's own dynamic textures and GUI draw calls, so the same code runs on Linux and Windows.
+
+## Input and focus
+
+Upstream switches ULTRAKILL's physical keyboard and mouse off while V1 owns the input, feeds virtual devices through Unity's Input System, and checks whether its own window is in the foreground [UKP-HOW], [UKP]. Under Proton those Win32 window calls still run through Wine, so they may work. That is unverified until a Linux smoke test with the real game.
+
+## Development machine
+
+Observed on the maintainer's machine on 2026-12-15:
+
+* Horizon installs under `~/.local/share/horizon` and `~/.local/share/horizon-launcher`, with nightly builds `nightly-2026-10-30-1da354b` and `nightly-2026-12-13-7ec3f5b`.
+* ULTRAKILL is at `~/games/SteamLibrary/steamapps/common/ULTRAKILL/` with Steam build id `22957324` and Unity `2022.3.29f1`. That build id matches the October 2026 build that upstream tested against [UKP-README].
+* The game is a 64-bit Windows executable run under Proton `proton-cachyos-slr`. The prefix is at `~/games/SteamLibrary/steamapps/compatdata/1229490`.
+* BepInEx is not in the game folder. It is managed by the Flatpak r2modman profile at `~/.var/app/com.github.ebkr.r2modman/config/r2modmanPlus-local/ULTRAKILL/profiles/Default`, with BepInExPack 5.4.2305 and several gameplay plugins enabled.
+* Steam launch options for app 1229490 already set `WINEDLLOVERRIDES="winhttp,version=n,b"` and start the game through r2modman's wrapper script.
+* Managed assemblies for plugin builds are at `~/games/SteamLibrary/steamapps/common/ULTRAKILL/ULTRAKILL_Data/Managed`, including `Assembly-CSharp.dll` (2.8 MB, AnyCPU IL).
+
+These paths stay out of the repository. Scripts take them as options or environment variables.

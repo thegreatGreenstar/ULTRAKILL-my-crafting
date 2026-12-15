@@ -1,0 +1,66 @@
+<!-- SPDX-License-Identifier: MIT -->
+# ULTRAKILL-my-crafting
+
+This repository is a native Horizon mod that plays Minecraft 26.3 as V1 from ULTRAKILL. A hidden local ULTRAKILL process supplies V1's movement, weapons and HUD. Read [README.md](README.md) for the document index and [docs/design.md](docs/design.md) for the architecture.
+
+The project is in the documentation phase. No mod code exists yet.
+
+## Rules
+
+- **Cite each fact.** Add every outside source to [docs/refs.md](docs/refs.md) with a key, an exact commit or version, and its licence. Cite the key in text, for example [UKP]. Mark facts from memory or inference *(unverified)*. Never reuse or renumber a key. See the `cite-sources` skill.
+- **No game content in git.** Minecraft jars, ULTRAKILL files, extracted assets, textures, sounds, frame dumps and saves stay out of the repository. The mod reads them from the user's own installs at runtime. Tests use fake peers and small generated fixtures.
+- **Mark status honestly.** State what is built and what is only a direction. `docs/direction.md` lists "In tree" and "Direction" separately. Never describe planned behaviour as working.
+- **Linux first.** Linux x86-64 is the first priority. Horizon runs natively on Linux and ULTRAKILL runs under Proton with BepInEx. Windows support follows after Linux works. Do not add a Win32-only path without recording the platform gap in [docs/design.md](docs/design.md).
+- **Mind the licences.** Our code is MIT. Start each new file with its SPDX line. UKPassthrough is MIT, so its code may be reused with attribution and a notice. Horizon is LGPL-3.0-or-later: cite its docs, keep headers if any code is reused, and record every dependency in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Do not copy text or code from xspe, which is GPL-3.0-or-later, without recording the licence and source.
+- **Documentation shape.** Every `docs/*.md` starts with the SPDX line, an H1 title, and an `## Index` list. [README.md](README.md) lists every document in its Contents table. Use plain prose.
+- **Ask about design with lettered options.** For a decision that is costly to reverse, write "For the maintainer: (a) ... (b) ..." and record the answer in the document or commit.
+- **Every fix needs a test that fails without it.** When code exists, add or extend a test first where practical.
+- **Name what does not work.** A silent failure or a faked result is a bug. Report what you could not run or verify.
+
+## Where things are
+
+| Area | Files |
+| --- | --- |
+| Project overview and document index | `README.md` |
+| Direction, scope and principles | `docs/direction.md` |
+| Architecture and decisions log | `docs/design.md` |
+| Horizon platform notes | `docs/horizon.md` |
+| UKPassthrough reference notes | `docs/upstream.md` |
+| Linux plan and local Proton setup | `docs/linux.md` |
+| Citation registry | `docs/refs.md` |
+| Quality checks and test plan | `docs/testing.md` |
+| Open work | GitHub issues under the `Playable on Linux` milestone, indexed in `docs/todo.md` |
+| Agent skills | `.opencode/skills/` |
+| Documentation checks | `tools/ci/check_docs.py`, `tests/` |
+
+## Environment
+
+On the maintainer's Linux machine, observed 2026-12-15:
+
+* ULTRAKILL: `~/games/SteamLibrary/steamapps/common/ULTRAKILL/`, Steam build id `22957324`, Proton `proton-cachyos-slr`, prefix `~/games/SteamLibrary/steamapps/compatdata/1229490`.
+* BepInEx via Flatpak r2modman: `~/.var/app/com.github.ebkr.r2modman/config/r2modmanPlus-local/ULTRAKILL/profiles/Default`, BepInExPack 5.4.2305. The Steam launch option sets `WINEDLLOVERRIDES="winhttp,version=n,b"`.
+* Managed assemblies: `~/games/SteamLibrary/steamapps/common/ULTRAKILL/ULTRAKILL_Data/Managed`.
+* Horizon: `~/.local/share/horizon` and `~/.local/share/horizon-launcher`.
+
+Pass these paths to scripts as options or environment variables, never hardcode them in committed files.
+
+## Checks
+
+Run these before you finish a documentation change:
+
+```sh
+python3 -m unittest discover -s tests -p 'test_*.py'
+python3 tools/ci/check_docs.py --strict
+```
+
+When code lands, add its build, test and lint commands here.
+
+## Skills
+
+| Skill | Use it when |
+| --- | --- |
+| `docs-maintenance` | Writing or editing any document, README or skill file |
+| `cite-sources` | Adding a fact from a repository, article, video or tool output |
+| `project-direction` | Deciding what to build next, ranking scope or recording a decision |
+| `quality-checks` | Preparing to finish a change, or adding a check |
+| `record-lesson` | A bug took more than one attempt or a correction changed how we work |
