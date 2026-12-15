@@ -29,8 +29,21 @@ operating-system calls.
 | `src/texture.rs` | The dynamic texture, limit, draw route and frame cost probe |
 
 `src/probe.rs` is shared with the in-repo host example used for the runtime proof.
-`src/texture.rs` is shared the same way, so the log comes from the same code the mod
-ships.
+`src/texture.rs` and `src/input.rs` are shared the same way, so the log comes from the
+same code the mod ships.
+
+## Needs
+
+Only what the run actually uses:
+
+* Rust and `cargo`, at the pinned SDK's `rust-version` or newer.
+* A Horizon checkout at the pinned commit, built once, plus prepared 26.3 resources
+  from a game install (`horizon-prepare`).
+* A Wayland compositor. `kwin_wayland --virtual` gives a display-free one; a normal
+  desktop session works too.
+* Optional: `horizon-ctl` from the same checkout for the control socket, and
+  ImageMagick plus `libjxl` only to inspect the screenshot evidence.
+* Python 3 for the documentation checks.
 
 ## Run
 
