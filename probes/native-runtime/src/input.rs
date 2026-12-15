@@ -67,6 +67,7 @@ struct Tracked {
     motion: Option<[f64; 2]>,
     mappings: Vec<(&'static str, bool)>,
     grabbed: Option<bool>,
+    focused: Option<bool>,
     movement: Option<(u32, u32, bool, bool, bool, bool, bool, bool, bool)>,
     turn_zero: bool,
     turn_screen: Option<String>,
@@ -277,6 +278,15 @@ impl InputProbe {
                     );
                 }
             }
+        }
+        let focused = host.window_focused();
+        if tracked.focused != Some(focused) {
+            log::info!(
+                target: TARGET,
+                "INPUT_PROBE window focused={focused} grabbed={}",
+                host.mouse_grabbed()
+            );
+            tracked.focused = Some(focused);
         }
         let grabbed = host.mouse_grabbed();
         if tracked.grabbed != Some(grabbed) {
