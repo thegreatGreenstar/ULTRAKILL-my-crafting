@@ -40,7 +40,7 @@ On the maintainer's Linux machine, observed 2026-12-15:
 * ULTRAKILL: `~/games/SteamLibrary/steamapps/common/ULTRAKILL/`, Steam build id `22957324`, Proton `proton-cachyos-slr`, prefix `~/games/SteamLibrary/steamapps/compatdata/1229490`.
 * BepInEx via Flatpak r2modman: `~/.var/app/com.github.ebkr.r2modman/config/r2modmanPlus-local/ULTRAKILL/profiles/Default`, BepInExPack 5.4.2305. The Steam launch option sets `WINEDLLOVERRIDES="winhttp,version=n,b"`.
 * Managed assemblies: `~/games/SteamLibrary/steamapps/common/ULTRAKILL/ULTRAKILL_Data/Managed`.
-* Horizon: `~/.local/share/horizon` and `~/.local/share/horizon-launcher`.
+* Horizon: `~/.local/share/horizon` and `~/.local/share/horizon-launcher`. Building native mods needs `horizon-launcher` 0.2.110 or later: 0.2.109 refuses the current SDK with `calls.json: unknown asset kind "calls"`.
 
 Pass these paths to scripts as options or environment variables, never hardcode them in committed files.
 
@@ -53,7 +53,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 python3 tools/ci/check_docs.py --strict
 ```
 
-When code lands, add its build, test and lint commands here.
+When code lands, add its build, test and lint commands here. The native runtime probe builds against the pinned Horizon SDK; its check and run are recorded in [docs/testing.md](docs/testing.md#test-levels) and [docs/horizon.md](docs/horizon.md#processes-and-sockets).
 
 ## Skills
 

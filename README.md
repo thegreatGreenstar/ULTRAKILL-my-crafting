@@ -7,7 +7,7 @@ The project reimplements the behaviour of [UKPassthrough](https://github.com/xan
 
 **Linux is the first supported platform.** Horizon runs natively while ULTRAKILL runs its Windows build under Proton with BepInEx.
 
-**Status: early.** The repository holds research, direction, design notes and agent workflow. No mod code exists yet and nothing works.
+**Status: early.** The repository holds research, direction, design notes, agent workflow and a native runtime probe. The game mod does not exist yet.
 
 Work is tracked in the GitHub issue tree under the [Playable on Linux milestone](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/milestone/1), rooted at the master parity tracker [#33](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/33). [docs/todo.md](docs/todo.md) indexes the issues and their order.
 

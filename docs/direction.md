@@ -26,7 +26,7 @@ Play Minecraft 26.3 on Horizon as V1 from ULTRAKILL with the real game's movemen
 | Project direction and design | Yes, [docs/direction.md](direction.md), [docs/design.md](design.md) | Decisions recorded as they are made |
 | Documentation and skill checks | Yes, `tools/ci/check_docs.py`, `tests/` | More checks as code lands |
 | Agent skills | Yes, `.opencode/skills/` | New skills for build, protocol and review |
-| Native Horizon mod crate | No | Minimal mod that builds and loads, then overlay and HUD, then the full V1 link |
+| Native Horizon mod crate | A runtime probe in `probes/native-runtime/` | Minimal mod that builds and loads, then overlay and HUD, then the full V1 link |
 | ULTRAKILL BepInEx plugin | No | Companion half that serves input and state and returns the picture |
 | Protocol | No | Versioned, documented, cross-platform, with fake peers for tests |
 | Linux support | No | First priority: native Horizon plus Proton ULTRAKILL |

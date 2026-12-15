@@ -13,7 +13,7 @@
 
 ## What runs today
 
-No mod code exists. The documentation checks run in CI and locally:
+The native runtime probe exists in `probes/native-runtime/`, but it does not run in CI. The documentation checks run in CI and locally:
 
 ```sh
 python3 -m unittest discover -s tests -p 'test_*.py'
@@ -48,7 +48,7 @@ These commands are targets. Add each one here and to `AGENTS.md` when its projec
 
 1. **Pure logic tests.** Serialization, version negotiation, input mapping, state snapshots, frame sizing and coordinate conversion run with no game.
 2. **Fake peer tests.** A fake Horizon client and a fake ULTRAKILL plugin exchange messages over loopback and over the frame transport. Upstream has `tools/fake_mc.py` and `tools/fake_uk.py` as prior art [UKP-HOW].
-3. **Native mod load test.** A minimal Horizon native mod builds, installs into a local launcher profile and logs a start and stop message. This proves the toolchain and the process and socket calls.
+3. **Native mod load test.** A minimal Horizon native mod builds and runs in Horizon. Its `client_setup` hook started a worker thread, exchanged `ping`/`pong` over loopback TCP and spawned a child process, logged in [docs/horizon.md](horizon.md#processes-and-sockets). It ran through the in-repo host example at dd042ad, as a hand-built shared library loaded by the native loader, and through `horizon-launcher native-build` on the installed nightly-2026-12-13 build.
 4. **Horizon overlay probe.** A generated RGBA image is uploaded with `create_dynamic_texture` in `client_tick_post` and drawn with `sprite` in `gui_render_post` and in a `mod_screen_open` screen with `screen_render_post`. Measure the real size and budget limits and the frame cost.
 5. **Linux game smoke test.** On Linux, Horizon runs natively and ULTRAKILL runs under Proton with BepInEx. Start a flat world, V1 drops in, movement and one weapon work, F7 returns to Steve.
 6. **Feature parity tests.** One manual checklist item per upstream feature, recorded in the change or issue.

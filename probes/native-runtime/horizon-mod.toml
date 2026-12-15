@@ -1,0 +1,13 @@
+id = "ukmc_runtime_probe"
+name = "Runtime probe"
+version = "0.1.0"
+description = "Proves that a native Horizon mod can start a thread, use a loopback socket and spawn a child process on Linux."
+authors = ["Vigo"]
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+
+[native]
+game = "26.3"
+horizon = "dd042ad894a32d0554d751fb52c9e02dbba43863"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"

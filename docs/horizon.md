@@ -123,11 +123,25 @@ All in `crates/horizon-mod-vocab/src/host/` [HORIZON-API]:
 
 ## Threading
 
-Hooks take `&self` and must be `Send + Sync`. Mutable state goes in a `Mutex` or atomics. Render hooks run on the render thread. Tick listeners run on the game thread. A worker thread writing into shared state that a tick or draw hook reads is the intended pattern. No client example in the repository uses threads or sockets yet, so the runtime behaviour is unverified [HORIZON-MOD], [HORIZON-API].
+Hooks take `&self` and must be `Send + Sync`. Mutable state goes in a `Mutex` or atomics. Render hooks run on the render thread. Tick listeners run on the game thread. A worker thread writing into shared state that a tick or draw hook reads is the intended pattern. A probe at commit dd042ad proved a named worker thread starting, exchanging data with the main thread and joining on Linux (see [Processes and sockets](#processes-and-sockets)) [HORIZON-MOD], [HORIZON-API].
 
 ## Processes and sockets
 
-Horizon documents no host API to spawn a process or open a raw socket. Native code is unsandboxed with the player's rights [HORIZON-TRUST], so standard Rust `std::process::Command` and `std::net::TcpStream` are expected to work. That is an inference and is not tested yet. The first milestone proves both at runtime.
+Horizon documents no host API to spawn a process or open a raw socket. Native code is unsandboxed with the player's rights [HORIZON-TRUST], so the probe used standard Rust `std::thread`, `std::net::TcpListener` and `TcpStream`, and `std::process::Command`.
+
+Proven on Linux x86-64 on 2026-12-15, in the `client_setup` hook of the `ukmc_runtime_probe` native mod. The game's native loader opened `libukmc_runtime_probe.so`, listed in `native-mods.json` with its SHA-256 and build identity, and read the source package from `horizon-native-mods/ukmc_runtime_probe/`. This log came from `horizon-launcher native-build` (launcher 0.2.110) on a copy pinned to the installed nightly-2026-12-13 build (7ec3f5b):
+
+```text
+OS_PROBE start pid=280268
+OS_PROBE child: /bin/echo exit=Some(0) stdout="horizon-os-probe-child"
+OS_PROBE socket: listening on 127.0.0.1:41589
+OS_PROBE thread: worker started name=Some("os-probe-worker")
+OS_PROBE socket: client sent=true received=true reply="pong"
+OS_PROBE thread: worker reported accepted 127.0.0.1:51766 read "ping"
+OS_PROBE result thread=ok socket=ok child=ok
+```
+
+The same probe code ran at the pinned commit dd042ad through the in-repo host example and as a hand-assembled package with the same `thread=ok socket=ok child=ok` result. The probe source is `probes/native-runtime/`. Threads, loopback sockets and child processes work inside a native mod on Linux. Horizon still documents no host API for them, so a mod uses the operating system directly and the permissions are the process's own.
 
 Separately, the game has a local control socket for AI agents described in `docs/agent-control.md` [HORIZON]. It is not a mod API and is not part of this design.
 
@@ -145,7 +159,6 @@ Separately, the game has a local control socket for AI agents described in `docs
 
 ## Unknowns to verify
 
-* Whether `std::thread`, child process spawn and loopback sockets work at runtime inside a native client hook. *(unverified)*
 * Whether a dynamic texture drawn through `sprite` in `screen_render_post` and `gui_render_post` works as expected and what the real budget constants are. *(unverified)*
 * Whether `CameraDrawContext::sprite` can draw a dynamic texture. *(unverified)*
 * Exact event struct fields from the generated API, including `GuiRenderPostEvent.batch`, `focused` and `gui_hidden`, and the mod key mapping registration shape. *(unverified)*
