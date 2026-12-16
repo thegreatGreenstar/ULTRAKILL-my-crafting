@@ -32,7 +32,7 @@ The GitHub Actions workflow `.github/workflows/docs.yml` runs both checks on eve
 * every bracketed citation key exists in [docs/refs.md](refs.md) and no key is defined twice,
 * every skill under `.opencode/skills/` has `name` and `description` frontmatter and a kebab-case directory name.
 
-`tests/test_check_docs.py` covers the checker with small fixture repositories, including a failing case for each rule.
+`tests/test_check_docs.py` covers the checker with small fixture repositories, including a failing case for each rule. `tests/test_protocol_doc.py` checks `docs/protocol.md` for the required sections, a complete Index, the message and error names and contiguous binary layout tables.
 
 ## Checks planned with code
 
@@ -43,7 +43,7 @@ These commands are targets. Add each one here and to `AGENTS.md` when its projec
 * Horizon API reference: `cargo doc -p horizon-mod-api --no-deps` against the pinned Horizon checkout.
 * C# plugin: `dotnet build` against the assemblies in the local ULTRAKILL `Managed` folder or against stubs in tests.
 * Protocol: shared schema fixtures and round-trip tests on both halves.
-* Documentation: the checks above, extended when `docs/protocol.md` appears.
+* Documentation: the checks above, plus `tests/test_protocol_doc.py` for the required sections, complete Index, message and error names, and contiguous binary layout tables in `docs/protocol.md`.
 
 ## Test levels
 
