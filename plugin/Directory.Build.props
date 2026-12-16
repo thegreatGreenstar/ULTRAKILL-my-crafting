@@ -1,0 +1,11 @@
+<!-- SPDX-License-Identifier: MIT -->
+<Project>
+  <!--
+    The repository uses the SHA-256 git object format. The libgit2 bundled
+    with the .NET SDK's SourceLink does not read the objectformat repository
+    extension, so source-control queries are disabled for these projects.
+  -->
+  <PropertyGroup>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+  </PropertyGroup>
+</Project>

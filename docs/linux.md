@@ -57,6 +57,35 @@ Everything else is neutral C#/.NET, Unity and BepInEx code. Log paths use `Paths
 
 BepInEx injects through the game directory's `winhttp.dll` and `doorstop_config.ini`, with `WINEDLLOVERRIDES="winhttp,version=n,b"`. Doorstop resolves its target assembly against the game directory, so the profile's BepInEx must be reachable there. A symlink from the game directory to the profile's `BepInEx` worked. The standalone probes in `probes/ultrakill-plugin/` prove the chain.
 
+The production plugin is `plugin/UKMC.Plugin`, a BepInEx 5 host on .NET Framework 4.7.2. Both game paths come from environment variables, so nothing machine-specific is committed:
+
+```sh
+export ULTRAKILL_DIR=/path/to/ULTRAKILL
+export UKMC_PROFILE_DIR=/path/to/r2modman/profile/Default
+dotnet build plugin/UKMC.Plugin -c Release
+mkdir -p "$UKMC_PROFILE_DIR/BepInEx/plugins/UKMC.Plugin"
+cp plugin/UKMC.Plugin/bin/Release/UKMC.Plugin.dll \
+   plugin/UKMC.Plugin/bin/Release/UKMC.Plugin.Core.dll \
+   plugin/UKMC.Plugin/bin/Release/UKMC.Protocol.dll \
+   "$UKMC_PROFILE_DIR/BepInEx/plugins/UKMC.Plugin/"
+```
+
+The core tests need neither the game nor BepInEx:
+
+```sh
+dotnet run --project plugin/UKMC.Plugin.Core.Tests
+```
+
+Observed on 2026-12-16 with BepInEx 5.4.2305 under Proton: BepInEx loaded `UKMC ULTRAKILL plugin 0.1.0` and wrote this line to the profile's `BepInEx/LogOutput.log`:
+
+```text
+UKMC ULTRAKILL plugin 0.1.0 loaded; protocol 1..1; transport auto; control Horizon rendezvous; handshake timeout 5000 ms
+```
+
+The Harmony postfix on `NewMovement.Update` applied and fired within 15 seconds of launch, shown by the log line `Harmony patch fired: NewMovement.Update`.
+
+The plugin follows the ULTRAKILL modding guide's BepInEx conventions [UMOD] and BepInEx's logging guidance [BEPINEX-DOCS]: a unique plugin GUID, setup in `Awake`, and every message through the plugin's `ManualLogSource` with a level. Harmony patch methods are static and keep their state in static fields [HARMONY-DOCS], because BepInEx's plugin object is destroyed on a scene load while the process keeps running. Unity calls `Awake`, `Start`, `Update` and `LateUpdate` in its documented order [UNITY-MANUAL]. The guide recommends netstandard2.1 for ULTRAKILL plugins [UMOD], while this project targets .NET Framework 4.7.2 as issue #15 specifies, matching UKPassthrough [UKP]. Both targets are proven to load under the local BepInEx 5.4.2305: the probes on netstandard2.1 and this plugin on net472.
+
 The cross-process link already runs over loopback TCP, so the protocol direction does not depend on Windows.
 
 ## The link proof

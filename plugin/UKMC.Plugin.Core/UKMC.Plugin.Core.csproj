@@ -1,0 +1,16 @@
+<!-- SPDX-License-Identifier: MIT -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>UKMC.Plugin.Core</AssemblyName>
+    <RootNamespace>UKMC.Plugin</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../protocol/csharp/UKMC.Protocol/UKMC.Protocol.csproj" />
+  </ItemGroup>
+
+</Project>

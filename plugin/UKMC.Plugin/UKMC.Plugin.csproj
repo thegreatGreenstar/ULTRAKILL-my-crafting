@@ -1,0 +1,53 @@
+<!-- SPDX-License-Identifier: MIT -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <AssemblyName>UKMC.Plugin</AssemblyName>
+    <RootNamespace>UKMC.Plugin.BepInEx</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <UltrakillDir Condition="'$(UltrakillDir)' == ''">$(ULTRAKILL_DIR)</UltrakillDir>
+    <ProfileDir Condition="'$(ProfileDir)' == ''">$(UKMC_PROFILE_DIR)</ProfileDir>
+    <ManagedDir>$(UltrakillDir)/ULTRAKILL_Data/Managed</ManagedDir>
+    <BepInExCore>$(ProfileDir)/BepInEx/core</BepInExCore>
+  </PropertyGroup>
+
+  <Target Name="CheckGamePaths" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(UltrakillDir)' == ''" Text="Set ULTRAKILL_DIR to the ULTRAKILL install directory." />
+    <Error Condition="'$(ProfileDir)' == ''" Text="Set UKMC_PROFILE_DIR to the r2modman profile directory that holds BepInEx." />
+  </Target>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../UKMC.Plugin.Core/UKMC.Plugin.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="BepInEx">
+      <HintPath>$(BepInExCore)/BepInEx.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(BepInExCore)/0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Assembly-CSharp">
+      <HintPath>$(ManagedDir)/Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine">
+      <HintPath>$(ManagedDir)/UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(ManagedDir)/UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+</Project>

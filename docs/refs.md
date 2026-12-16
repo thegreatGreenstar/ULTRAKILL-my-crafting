@@ -33,3 +33,7 @@ Write a key in brackets in text, for example [UKP]. A key names one source at on
 * **[FLOCK]** The man page `flock(2)` in Linux man-pages, version 6.20 as installed here, accessed 2026-12-15. Licence: Linux man-pages verbatim-copy terms. https://man7.org/linux/man-pages/man2/flock.2.html
 * **[CWE]** MITRE, Common Weakness Enumeration, accessed 2026-12-15. Licence: not stated. https://cwe.mitre.org/
 * **[XSPE]** scarletnx/xspe, commit 33aba8803a94fee46c784e17b51bd220debf9d2b, accessed 2026-12-15. Licence: GPL-3.0-or-later. Used as a structural reference for documentation and agent skills only. https://github.com/scarletnx/xspe
+* **[UMOD]** ULTRAKILL Modding guide, pages "Making a BepInEx Plugin" and "Patching with Harmony", accessed 2026-12-16. Licence: not stated. https://ultramodding.github.io/docs/Getting-Started/first-mod and https://ultramodding.github.io/docs/Getting-Started/fourth-mod
+* **[BEPINEX-DOCS]** BepInEx 5.4.21 documentation, page "Using loggers to simplify debugging", accessed 2026-12-16. Licence: not stated. https://docs.bepinex.dev/articles/dev_guide/plugin_tutorial/3_logging.html
+* **[HARMONY-DOCS]** Harmony documentation, page "Patching", accessed 2026-12-16. Licence: not stated, the Harmony code is MIT. https://harmony.pardeike.net/articles/patching.html
+* **[UNITY-MANUAL]** Unity 6000.7 LTS Manual, page "Event function execution order", accessed 2026-12-16. Licence: not stated. https://docs.unity3d.com/Manual/ExecutionOrder.html

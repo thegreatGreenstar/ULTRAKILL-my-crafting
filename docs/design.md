@@ -133,6 +133,8 @@ For Linux, only three plugin files use Win32 calls [UKP]:
 
 The rest is neutral C#/.NET plus a `TcpClient` WebSocket link. Details and the local Proton setup are in [docs/linux.md](linux.md).
 
+The plugin lives under `plugin/`. `plugin/UKMC.Plugin` is the BepInEx 5 host on .NET Framework 4.7.2. It owns the config file, Harmony and the Unity lifecycle. `plugin/UKMC.Plugin.Core` is netstandard2.0 and owns the validated settings and the startup report. It has no BepInEx or Unity types, so its tests run without the game. Both reference the shared protocol library under `protocol/csharp`. UKPassthrough's sources are reference only: the link is rewritten against [docs/protocol.md](protocol.md) rather than ported, because upstream's WebSocket JSON link and Win32-bound pieces do not match our version 1 contract.
+
 ## Transport and protocol
 
 Upstream uses a WebSocket server on `127.0.0.1:25600` for JSON control messages and binary 16x16x16 block sections, plus a Win32 named shared memory frame for the picture [UKP-HOW].
@@ -186,6 +188,8 @@ Horizon caps the level at `info!` today and has no per-mod filter. `debug!` and 
 
 Horizon hooks take `&self` and must be `Send + Sync`. State goes behind a `Mutex` or atomics. Render hooks run on the render thread, tick hooks on the game thread. Link I/O runs on worker threads and publishes snapshots that `client_tick_post` and `gui_render_post` read. A probe at commit dd042ad proved a worker thread, a loopback TCP connection and a child process inside a native mod on Linux, so the worker-thread pattern has a runtime proof [HORIZON-API]. The details are in [docs/horizon.md](horizon.md#processes-and-sockets).
 
+On the plugin side, BepInEx's plugin object is destroyed on a scene load while the process keeps running, so Harmony patch methods are static and keep their state in static fields rather than on the plugin instance [HARMONY-DOCS]. The link thread and any process-wide state follow the same rule.
+
 ## Decisions log
 
 | Date | Decision | Reason |
@@ -196,6 +200,8 @@ Horizon hooks take `&self` and must be `Send + Sync`. State goes behind a `Mutex
 | 2026-12-15 | On Linux, Horizon runs native and ULTRAKILL runs under Proton | Removes the Wine-prefix boundary that broke upstream's picture path [UKP-15], [UKP-49] |
 | 2026-12-15 | Native code may use threads, loopback sockets and child processes | A probe at Horizon commit dd042ad proved all three on Linux; Horizon documents no host API for them and native code is unsandboxed (docs/horizon.md) |
 | 2026-12-15 | Full-window picture uses `mod_screen_open` with `render_frame` cancel to `gui_only` and `screen_render_post`; HUD overlays use `gui_render_post` | Both routes drew a dynamic texture in the probe, and the screen route skips world rendering and gives raw pointer motion (docs/horizon.md) |
+| 2026-12-16 | Rewrite the plugin link half against [docs/protocol.md](protocol.md) instead of porting UKPassthrough's C# sources | Upstream's link is a WebSocket JSON protocol at version 35 with Win32-bound frame, window and input pieces, while our version 1 contract is framed TCP records and a shared frame mailbox. A clean rewrite avoids carrying an incompatible protocol and keeps the MIT attribution simple |
+| 2026-12-16 | Split the plugin into a net472 BepInEx host and a netstandard2.0 core | The host needs BepInEx, Harmony and Unity. Settings, the startup report and the future link logic stay testable without the game |
 | 2026-12-15 | Frame transport is a file-backed shared mapping with a three-slot exchange mailbox plus a loopback TCP control channel (direction option b), with TCP frames as a fallback | Newest-frame-wins without a torn read or a blocked socket, and a file path is what crosses native Linux and Proton [UKP-49]. On Linux the file is on tmpfs and on Windows it will be a named pagefile-backed section [MS-FILEMAP]. Pages are excluded from core dumps and locked when possible, so the design does not claim the mapping can never be swapped [TMPFS], [MLOCK], [MADVISE]. Shared memory is chosen for latency and backpressure, not bandwidth, and option (a) stays implementable behind the same header |
 | 2026-12-15 | Input comes from Horizon's host hooks with GLFW-style key names; no SDL3 or private evdev/libinput stack | Horizon owns the window and seat, a second stack would fight its focus and grab, and the host API already spans Wayland and the control socket (docs/horizon.md) |
 | 2026-12-15 | Protocol version 1 is the wire contract in [docs/protocol.md](protocol.md): length-capped loopback TCP records, range version negotiation, JSON and binary control messages, and one frame header shared by the shared mapping and TCP fallback | Fixes every field and byte offset before both halves depend on ad hoc shapes. Wire positions use canonical world blocks and degrees, and plugin-local unit conversion stays out of the wire format |

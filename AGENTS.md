@@ -31,6 +31,7 @@ The project is in its early phase. The shared protocol types exist under `protoc
 | Architecture and decisions log | `docs/design.md` |
 | Wire protocol contract | `docs/protocol.md` |
 | Shared protocol types and fixtures | `protocol/` (`README.md`, `fixtures/`, `rust/`, `csharp/`) |
+| ULTRAKILL BepInEx plugin | `plugin/` (`UKMC.Plugin` host, `UKMC.Plugin.Core` settings and link logic) |
 | Fake peer link and frame tests | `tools/fake_peers/` (`README.md`, `wire.py`, `runtime.py`, `fake_horizon.py`, `fake_ultrakill.py`, `link_tests.py`, `run_link_tests.py`, `fixture_check.py`) |
 | Horizon platform notes | `docs/horizon.md` |
 | UKPassthrough reference notes | `docs/upstream.md` |
@@ -72,6 +73,13 @@ The fake-peer link and frame scenarios need neither game nor toolchain:
 
 ```sh
 python3 tools/fake_peers/run_link_tests.py
+```
+
+Plugin changes run the core tests and build the BepInEx host against the local install:
+
+```sh
+dotnet run --project plugin/UKMC.Plugin.Core.Tests
+ULTRAKILL_DIR=/path/to/ULTRAKILL UKMC_PROFILE_DIR=/path/to/profile/Default dotnet build plugin/UKMC.Plugin -c Release
 ```
 
 The native runtime probe builds against the pinned Horizon SDK; its check and run are recorded in [docs/testing.md](docs/testing.md#test-levels) and [docs/horizon.md](docs/horizon.md#processes-and-sockets).
