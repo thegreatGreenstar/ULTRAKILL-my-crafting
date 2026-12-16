@@ -24,6 +24,20 @@ Our own code and documentation are MIT. These outside projects and products are 
 - Licence: MIT or Apache-2.0
 - Use here: JSON serialization in the shared protocol crate under `protocol/rust`. Resolved by Cargo from crates.io, not vendored. The C# half under `protocol/csharp` uses only the .NET base class library.
 
+## BepInEx and Harmony
+
+- Project: BepInEx 5.4.2305, with the 0Harmony assembly it bundles
+- URL: https://github.com/BepInEx/BepInEx and https://github.com/pardeike/Harmony
+- Licence: BepInEx is LGPL-2.1. Harmony is MIT.
+- Use here: the plugin host under `plugin/UKMC.Plugin` references `BepInEx.dll` and `0Harmony.dll` from the user's local BepInEx install. Neither is vendored or shipped.
+
+## .NET Framework reference assemblies
+
+- Project: Microsoft.NETFramework.ReferenceAssemblies 1.0.3
+- URL: https://www.nuget.org/packages/Microsoft.NETFramework.ReferenceAssemblies
+- Licence: MIT
+- Use here: build-only reference assemblies for the net472 plugin. Resolved by NuGet, not vendored or shipped.
+
 ## xspe
 
 - Project: scarletnx/xspe, commit 33aba8803a94fee46c784e17b51bd220debf9d2b
