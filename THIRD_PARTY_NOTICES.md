@@ -17,6 +17,13 @@ Our own code and documentation are MIT. These outside projects and products are 
 - Licence: LGPL-3.0-or-later for original work. The README notes that code from before the move was MIT.
 - Use here: the target game and its mod API. The native mod links `horizon-mod-api` at build time. It is not vendored in this repository. If any Horizon code or documentation text is copied, keep the licence header and record it here.
 
+## Rust crates
+
+- Project: serde 1.0.230 and serde_json 1.0.157
+- URL: https://crates.io/crates/serde and https://crates.io/crates/serde_json
+- Licence: MIT or Apache-2.0
+- Use here: JSON serialization in the shared protocol crate under `protocol/rust`. Resolved by Cargo from crates.io, not vendored. The C# half under `protocol/csharp` uses only the .NET base class library.
+
 ## xspe
 
 - Project: scarletnx/xspe, commit 33aba8803a94fee46c784e17b51bd220debf9d2b

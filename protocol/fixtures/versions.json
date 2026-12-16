@@ -1,0 +1,92 @@
+[
+  {
+    "name": "version/one",
+    "type": "version",
+    "valid": true,
+    "expect": {
+      "negotiated": 1
+    },
+    "range": [
+      1,
+      1
+    ],
+    "peer": [
+      1,
+      1
+    ]
+  },
+  {
+    "name": "version/highest",
+    "type": "version",
+    "valid": true,
+    "expect": {
+      "negotiated": 3
+    },
+    "range": [
+      1,
+      3
+    ],
+    "peer": [
+      2,
+      5
+    ]
+  },
+  {
+    "name": "version/disjoint",
+    "type": "version",
+    "valid": true,
+    "expect": {
+      "negotiated": null
+    },
+    "range": [
+      1,
+      2
+    ],
+    "peer": [
+      3,
+      4
+    ]
+  },
+  {
+    "name": "version/zero",
+    "type": "version",
+    "valid": false,
+    "error": "unsupported_version",
+    "range": [
+      0,
+      1
+    ],
+    "peer": [
+      1,
+      1
+    ]
+  },
+  {
+    "name": "version/empty",
+    "type": "version",
+    "valid": false,
+    "error": "unsupported_version",
+    "range": [
+      2,
+      1
+    ],
+    "peer": [
+      1,
+      1
+    ]
+  },
+  {
+    "name": "version/peer-empty",
+    "type": "version",
+    "valid": false,
+    "error": "unsupported_version",
+    "range": [
+      1,
+      1
+    ],
+    "peer": [
+      5,
+      4
+    ]
+  }
+]

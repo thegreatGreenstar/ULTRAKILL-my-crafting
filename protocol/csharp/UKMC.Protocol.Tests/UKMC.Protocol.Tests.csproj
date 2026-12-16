@@ -1,0 +1,17 @@
+<!-- SPDX-License-Identifier: MIT -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>UKMC.Protocol.Tests</AssemblyName>
+    <RootNamespace>UKMC.Protocol.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../UKMC.Protocol/UKMC.Protocol.csproj" />
+  </ItemGroup>
+
+</Project>

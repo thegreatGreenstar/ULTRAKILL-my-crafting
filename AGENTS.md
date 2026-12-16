@@ -3,7 +3,7 @@
 
 This repository is a native Horizon mod that plays Minecraft 26.3 as V1 from ULTRAKILL. A hidden local ULTRAKILL process supplies V1's movement, weapons and HUD. Read [README.md](README.md) for the document index and [docs/design.md](docs/design.md) for the architecture.
 
-The project is in the documentation phase. No mod code exists yet.
+The project is in its early phase. The shared protocol types exist under `protocol/`; the game mod and plugin do not yet.
 
 ## Rules
 
@@ -14,8 +14,10 @@ The project is in the documentation phase. No mod code exists yet.
 - **Mind the licences.** Our code is MIT. Start each new file with its SPDX line. UKPassthrough is MIT, so its code may be reused with attribution and a notice. Horizon is LGPL-3.0-or-later: cite its docs, keep headers if any code is reused, and record every dependency in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Do not copy text or code from xspe, which is GPL-3.0-or-later, without recording the licence and source.
 - **Documentation shape.** Every `docs/*.md` starts with the SPDX line, an H1 title, and an `## Index` list. [README.md](README.md) lists every document in its Contents table. Use plain prose.
 - **Issues are complete briefs.** Before opening an issue, gather its references and research, the on-device data the work needs (redacted of personal identifying information), the ordered plan and how to prove it, and check the plan against Horizon mod best practice and the other relevant sources. The implementing session follows the brief instead of redoing the research. See [docs/todo.md](docs/todo.md#what-an-issue-must-contain).
+- **Size each issue to one session.** Combine fragments that cover the same overall thing, and split anything bigger into a parent issue with sub-issues until every leaf fits one agent session. A session that outgrows its issue splits the rest instead of pushing on. See [docs/todo.md](docs/todo.md#issue-size).
 - **Ask about design with lettered options.** For a decision that is costly to reverse, write "For the maintainer: (a) ... (b) ..." and record the answer in the document or commit.
 - **Every fix needs a test that fails without it.** When code exists, add or extend a test first where practical.
+- **Type Python strictly.** Every Python function in the repository carries annotations for its parameters and return value. `tests/test_fake_peers.py` audits the harness under `tools/fake_peers/`.
 - **Name what does not work.** A silent failure or a faked result is a bug. Report what you could not run or verify.
 - **Build it right the first time.** When a choice is expensive to reverse (an API shape, a protocol field, a logging or threading model), take the correct design now even if it is more work, and check it with a probe or a test before more code depends on it. A shortcut that must be rebuilt later costs more than the first correct version.
 - **Log through levels, not prints.** Mod code uses the `log` crate macros with the mod's own target, never `println!` or `eprintln!`. `error!` and `warn!` are for failures and degraded fallbacks, `info!` for lifecycle changes, `debug!` for per-event detail and `trace!` for per-frame internals. Nothing above `trace!` in a per-frame or per-tick path, and a repeating line is logged once or rate-limited. Horizon caps the level at `info!` today, so write `debug!` and `trace!` as if they will run.
@@ -28,6 +30,8 @@ The project is in the documentation phase. No mod code exists yet.
 | Direction, scope and principles | `docs/direction.md` |
 | Architecture and decisions log | `docs/design.md` |
 | Wire protocol contract | `docs/protocol.md` |
+| Shared protocol types and fixtures | `protocol/` (`README.md`, `fixtures/`, `rust/`, `csharp/`) |
+| Fake peer link and frame tests | `tools/fake_peers/` (`README.md`, `wire.py`, `runtime.py`, `fake_horizon.py`, `fake_ultrakill.py`, `link_tests.py`, `run_link_tests.py`, `fixture_check.py`) |
 | Horizon platform notes | `docs/horizon.md` |
 | UKPassthrough reference notes | `docs/upstream.md` |
 | Linux plan and local Proton setup | `docs/linux.md` |
@@ -57,7 +61,20 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 python3 tools/ci/check_docs.py --strict
 ```
 
-When code lands, add its build, test and lint commands here. The native runtime probe builds against the pinned Horizon SDK; its check and run are recorded in [docs/testing.md](docs/testing.md#test-levels) and [docs/horizon.md](docs/horizon.md#processes-and-sockets).
+When code lands, add its build, test and lint commands here. Protocol changes run both halves:
+
+```sh
+cd protocol/rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+dotnet run --project protocol/csharp/UKMC.Protocol.Tests
+```
+
+The fake-peer link and frame scenarios need neither game nor toolchain:
+
+```sh
+python3 tools/fake_peers/run_link_tests.py
+```
+
+The native runtime probe builds against the pinned Horizon SDK; its check and run are recorded in [docs/testing.md](docs/testing.md#test-levels) and [docs/horizon.md](docs/horizon.md#processes-and-sockets).
 
 ## Skills
 
