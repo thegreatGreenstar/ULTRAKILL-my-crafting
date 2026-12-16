@@ -46,6 +46,9 @@ namespace UKMC.Plugin
         /// <summary>Preferred frame transport.</summary>
         public FrameTransportPreference Transport { get; set; } = FrameTransportPreference.Auto;
 
+        /// <summary>Where focus state comes from: the mod's messages or a forced on.</summary>
+        public FocusSource Focus { get; set; } = FocusSource.Mod;
+
         /// <summary>Handshake and per-record timeout in milliseconds.</summary>
         public int HandshakeTimeoutMs { get; set; } = DefaultHandshakeTimeoutMs;
 
@@ -112,6 +115,7 @@ namespace UKMC.Plugin
             }
 
             TransportName(this.Transport);
+            FocusPolicy.FocusSourceName(this.Focus);
 
             string directory = this.RendezvousDirectory ?? string.Empty;
             if (directory.Length > MaxRendezvousDirectoryLength)

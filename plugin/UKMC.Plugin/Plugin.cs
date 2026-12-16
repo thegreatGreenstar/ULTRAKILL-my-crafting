@@ -35,9 +35,19 @@ namespace UKMC.Plugin.BepInEx
         /// </summary>
         internal static Harmony Harmony { get; private set; }
 
+        /// <summary>
+        /// The focus policy the input loop reads.
+        ///
+        /// It is fed by the mod's `focus` message, not by a Win32 foreground
+        /// check, and the input loop releases every virtual device when it
+        /// stops accepting input.
+        /// </summary>
+        internal static FocusPolicy Focus { get; private set; }
+
         private static bool probeFired;
 
         private ConfigEntry<string> transport;
+        private ConfigEntry<string> focusSource;
         private ConfigEntry<int> handshakeTimeoutMs;
         private ConfigEntry<int> reconnectDelayMs;
         private ConfigEntry<string> rendezvousDirectory;
@@ -80,7 +90,9 @@ namespace UKMC.Plugin.BepInEx
                     typeof(NewMovementUpdatePatch),
                     nameof(NewMovementUpdatePatch.Postfix)));
 
+            Focus = new FocusPolicy(options.Focus);
             Logger.LogInfo(StartupReport.Format(options));
+            Logger.LogInfo(Focus.Describe());
             Logger.LogInfo("Harmony patch applied: " + target.DeclaringType.FullName + "." + target.Name);
             foreach (MethodBase patched in Harmony.GetPatchedMethods())
             {
@@ -121,6 +133,13 @@ namespace UKMC.Plugin.BepInEx
                 new ConfigDescription(
                     "Frame transport preference: auto, shm or tcp.",
                     new AcceptableValueList<string>("auto", "shm", "tcp")));
+            this.focusSource = this.Config.Bind(
+                "Input",
+                "FocusSource",
+                "mod",
+                new ConfigDescription(
+                    "Where focus comes from: mod uses the Horizon focus message, always forces input on.",
+                    new AcceptableValueList<string>("mod", "always")));
             this.handshakeTimeoutMs = this.Config.Bind(
                 "Link",
                 "HandshakeTimeoutMs",
@@ -152,6 +171,7 @@ namespace UKMC.Plugin.BepInEx
             return new PluginOptions
             {
                 Transport = PluginOptions.ParseTransport(this.transport.Value),
+                Focus = FocusPolicy.ParseFocusSource(this.focusSource.Value),
                 HandshakeTimeoutMs = this.handshakeTimeoutMs.Value,
                 ReconnectDelayMs = this.reconnectDelayMs.Value,
                 RendezvousDirectory = this.rendezvousDirectory.Value ?? string.Empty,
