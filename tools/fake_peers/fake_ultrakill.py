@@ -3,8 +3,10 @@
 """Fake ULTRAKILL plugin peer: control client and frame producer.
 
 It discovers the session through the rendezvous file, connects to the fake
-Horizon mod, performs the handshake, sends test state and HUD snapshots and
-publishes generated frames into the shared mailbox or as TCP frame records.
+Horizon mod, performs the handshake, handles every mod-to-plugin message,
+sends test state and HUD snapshots and publishes generated frames into the
+shared mailbox or as TCP frame records. ``--fault`` injects one malformed
+step so the mod's rejection path can be tested.
 
 Usage example:
 
@@ -17,10 +19,11 @@ import json
 import mmap
 import os
 import socket
+import struct
 import sys
 import time
-from typing import Any
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -30,6 +33,14 @@ from runtime import Mailbox, PeerError
 from wire import MessageError, RecordStream
 
 HANDSHAKE_TIMEOUT = 5.0
+
+PRE_HELLO_FAULTS = frozenset(
+    {"record-magic", "record-flags", "record-reserved", "record-kind", "record-oversize", "bad-json"}
+)
+HELLO_FAULTS = frozenset({"hello-side", "hello-range"})
+READY_FAULTS = frozenset({"ready-session", "missing-mapping", "mapping-on-tcp"})
+SESSION_FAULTS = frozenset({"frame-on-shm"})
+ALL_FAULTS = PRE_HELLO_FAULTS | HELLO_FAULTS | READY_FAULTS | SESSION_FAULTS
 
 
 def log(message: str) -> None:
@@ -41,12 +52,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--runtime-dir", required=True)
     parser.add_argument("--transport", choices=("shm", "tcp"), default="shm")
     parser.add_argument("--frames", type=int, default=5)
+    parser.add_argument("--frame-gap", type=int, default=1)
+    parser.add_argument("--plane-set", choices=("color", "stain", "all"), default="color")
+    parser.add_argument("--origin", type=int, choices=(0, 1), default=0)
+    parser.add_argument("--premultiplied", action="store_true")
     parser.add_argument("--token-override", default=None)
     parser.add_argument("--protocol-min", type=int, default=wire.PROTOCOL_VERSION)
     parser.add_argument("--protocol-max", type=int, default=wire.PROTOCOL_VERSION)
     parser.add_argument("--mapping-dev-override", default=None)
     parser.add_argument("--mapping-ino-override", default=None)
     parser.add_argument("--mapping-size-override", type=int, default=None)
+    parser.add_argument("--fault", choices=sorted(ALL_FAULTS), default=None)
     parser.add_argument("--expect-error", default=None)
     parser.add_argument("--discovery-timeout", type=float, default=10.0)
     parser.add_argument("--pace", choices=("on", "off"), default="on")
@@ -65,6 +81,15 @@ class FakeUltrakill:
             "switch_acks": 0,
             "pongs": 0,
             "rejected": None,
+            "sections_loaded": 0,
+            "sections_unloaded": 0,
+            "worlds": 0,
+            "inputs": 0,
+            "input_resets": 0,
+            "mode_changes": 0,
+            "planes": 0,
+            "origin": args.origin,
+            "premultiplied": args.premultiplied,
             "messages": {},
         }
         self.rendezvous: dict[str, Any] | None = None
@@ -78,7 +103,21 @@ class FakeUltrakill:
         self.height: int | None = None
         self.max_planes: int | None = None
         self.world_id: int | None = None
+        self.world_min_y: int = -64
+        self.world_max_y: int = 320
+        self.block_ids: dict[int, dict[str, Any]] = {}
+        self.sections: dict[tuple[int, int, int], wire.SectionInfo] = {}
+        self.mode: str = "steve"
         self.frame_id: int = 0
+        self.link_closed: bool = False
+
+    @property
+    def plane_purposes(self) -> tuple[int, ...]:
+        return {
+            "color": (wire.PURPOSE_COLOR,),
+            "stain": (wire.PURPOSE_COLOR, wire.PURPOSE_STAIN),
+            "all": (wire.PURPOSE_COLOR, wire.PURPOSE_STAIN, wire.PURPOSE_OIL),
+        }[self.args.plane_set]
 
     def count(self, kind: str) -> None:
         self.summary["messages"][kind] = self.summary["messages"].get(kind, 0) + 1
@@ -95,7 +134,9 @@ class FakeUltrakill:
                 time.sleep(0.05)
 
     def send_json(self, obj: dict[str, Any]) -> None:
-        wire.send_record(self.sock, wire.KIND_JSON, wire.encode_json(obj))
+        sock = self.sock
+        assert sock is not None
+        wire.send_record(sock, wire.KIND_JSON, wire.encode_json(obj))
         log(f"-> {obj['t']}")
 
     def read_json(self, timeout: float = HANDSHAKE_TIMEOUT) -> dict[str, Any]:
@@ -106,7 +147,7 @@ class FakeUltrakill:
             raise PeerError("timeout", "no record from the mod")
         if record.kind != wire.KIND_JSON:
             raise MessageError("bad_record", f"expected a JSON record, got kind {record.kind}")
-        return wire.parse_json_object(record.payload)
+        return wire.parse_json_message(record.payload)
 
     def run(self) -> int:
         try:
@@ -117,6 +158,10 @@ class FakeUltrakill:
                 ("127.0.0.1", rendezvous["port"]), timeout=HANDSHAKE_TIMEOUT
             )
             self.stream = RecordStream(self.sock)
+            fault = self.args.fault
+            if fault in PRE_HELLO_FAULTS:
+                self.send_bad_record(fault)
+                return self.handle_error(self.read_json())
             token = self.args.token_override or rendezvous["token"]
             hello = wire.hello_message(
                 token,
@@ -125,6 +170,11 @@ class FakeUltrakill:
                 self.args.protocol_min,
                 self.args.protocol_max,
             )
+            if fault == "hello-side":
+                hello["side"] = "horizon"
+            elif fault == "hello-range":
+                hello["protocol_min"] = 3
+                hello["protocol_max"] = 2
             self.send_json(hello)
             welcome = self.read_json()
             kind = wire.type_of(welcome)
@@ -152,7 +202,9 @@ class FakeUltrakill:
                 self.frame_fd = runtime.open_frame_file(frame_path, info["size"])
                 st = os.fstat(self.frame_fd)
                 self.mapping = runtime.map_frame(self.frame_fd, info["size"])
-                runtime.check_segment_prefix(self.mapping, rendezvous["session"], self.slot_stride)
+                runtime.check_segment_prefix(
+                    self.mapping, rendezvous["session"], self.slot_stride
+                )
                 self.mailbox = Mailbox(self.mapping, self.frame_fd)
                 self.mailbox.check_reserved()
                 mapping = {
@@ -161,7 +213,14 @@ class FakeUltrakill:
                     "size": self.args.mapping_size_override or info["size"],
                 }
                 log(f"mapped {info['file']} size={info['size']} slot_stride={self.slot_stride}")
-            self.send_json(wire.ready_message(rendezvous["session"], self.args.transport, mapping))
+            ready = wire.ready_message(rendezvous["session"], self.args.transport, mapping)
+            if fault == "ready-session":
+                ready["session"] = "0" * 32
+            elif fault == "missing-mapping":
+                ready.pop("mapping", None)
+            elif fault == "mapping-on-tcp":
+                ready["mapping"] = {"dev": "0", "ino": "0", "size": 1}
+            self.send_json(ready)
             ack = self.read_json()
             kind = wire.type_of(ack)
             if kind == "error":
@@ -170,6 +229,20 @@ class FakeUltrakill:
                 raise MessageError("handshake_failed", f"expected ready_ack, got {kind}")
             wire.validate_ready_ack(ack, rendezvous["session"])
             self.count("ready_ack")
+            if fault == "frame-on-shm":
+                assert self.slot_stride is not None and self.width is not None
+                assert self.height is not None and self.sock is not None
+                stream = self.stream
+                assert stream is not None
+                image = wire.build_slot(1, self.width, self.height, self.slot_stride)
+                wire.send_record(self.sock, wire.KIND_FRAME, image)
+                while True:
+                    record = stream.read(HANDSHAKE_TIMEOUT)
+                    if record is None or record.kind != wire.KIND_JSON:
+                        raise PeerError("timeout", "no error after the bad frame record")
+                    message = wire.parse_json_message(record.payload)
+                    if wire.type_of(message) == "error":
+                        return self.handle_error(message)
             log("handshake complete")
             self.run_session()
             self.summary["status"] = "PASS"
@@ -181,6 +254,31 @@ class FakeUltrakill:
         finally:
             self.cleanup()
             runtime.dump_summary(self.summary)
+
+    def send_bad_record(self, fault: str) -> None:
+        sock = self.sock
+        assert sock is not None
+        magic = wire.RECORD_MAGIC
+        kind, flags, reserved, length = wire.KIND_JSON, 0, 0, 2
+        payload = b"{}"
+        if fault == "record-magic":
+            magic = b"BAD!"
+        elif fault == "record-flags":
+            flags = 1
+        elif fault == "record-reserved":
+            reserved = 1
+        elif fault == "record-kind":
+            kind = 9
+        elif fault == "record-oversize":
+            length = wire.MAX_JSON_PAYLOAD + 1
+            payload = b""
+        elif fault == "bad-json":
+            length = 5
+            payload = b"{nope"
+        else:
+            raise PeerError("fault", f"unknown pre-hello fault {fault}")
+        sock.sendall(magic + struct.pack("<BBHI", kind, flags, reserved, length) + payload)
+        log(f"sent malformed record for fault {fault}")
 
     def handle_error(self, message: dict[str, Any]) -> int:
         info = wire.validate_error(message)
@@ -194,36 +292,58 @@ class FakeUltrakill:
 
     def run_session(self) -> None:
         a = self.args
-        assert self.width is not None and self.height is not None and self.slot_stride is not None
         deadline = time.monotonic() + HANDSHAKE_TIMEOUT
-        while self.world_id is None:
+        while self.world_id is None and not self.link_closed:
             if time.monotonic() > deadline:
                 raise PeerError("world", "mod never opened a world")
             self.drain(0.1)
         state_seq = 0
         hud_seq = 0
-        for index in range(a.frames):
+        for _ in range(a.frames):
             self.drain(0.01)
+            if self.link_closed:
+                break
             state_seq += 1
             hud_seq += 1
-            self.send_json(wire.state_message(state_seq, self.world_id, "v1"))
+            self.send_json(wire.state_message(state_seq, self.world_id or 1, "v1"))
             self.send_json(wire.hud_message(hud_seq, True))
             self.send_frame()
             if a.pace == "on" and self.mailbox is not None:
                 if not self.mailbox.wait_new_clear(5.0):
                     raise PeerError("pace", "consumer did not take a frame in time")
+        self.drain(0.05)
         self.send_json(wire.bye_message())
-        log(f"sent {a.frames} frames, last frame id {self.frame_id}")
+        log(f"sent {self.summary['frames_sent']} frames, last frame id {self.frame_id}")
 
     def drain(self, timeout: float) -> None:
-        record = self.stream.read(timeout)
-        if record is None:
-            return
+        stream = self.stream
+        assert stream is not None
+        record = stream.read(timeout)
+        while record is not None:
+            self.handle_record(record)
+            if self.link_closed:
+                return
+            record = stream.read(0.001)
+
+    def handle_record(self, record: wire.Record) -> None:
         if record.kind == wire.KIND_FRAME:
             raise MessageError("bad_record", "mod sent a frame record to the plugin")
+        if record.kind == wire.KIND_SECTION:
+            if self.world_id is None:
+                raise MessageError("bad_message", "section arrived before a world")
+            info = wire.parse_section(record.payload)
+            wire.check_section_context(
+                info, self.world_id, self.world_min_y, self.world_max_y, set(self.block_ids)
+            )
+            self.sections[(info.sx, info.sy, info.sz)] = info
+            self.summary["sections_loaded"] += 1
+            log(f"<- section kind {info.kind} at {info.sx},{info.sy},{info.sz}")
+            return
         if record.kind != wire.KIND_JSON:
             raise MessageError("bad_record", f"unexpected record kind {record.kind}")
-        message = wire.parse_json_object(record.payload)
+        self.handle_message(wire.parse_json_message(record.payload))
+
+    def handle_message(self, message: dict[str, Any]) -> None:
         kind = wire.type_of(message)
         self.count(kind)
         log(f"<- {kind}")
@@ -232,45 +352,80 @@ class FakeUltrakill:
             raise SystemExit(0)
         if kind == "bye":
             wire.validate_bye(message)
+            self.link_closed = True
             return
         if kind == "world":
             info = wire.validate_world(message)
             self.world_id = info["id"]
+            self.world_min_y = info["min_y"]
+            self.world_max_y = info["max_y"]
+            self.block_ids.clear()
+            self.sections.clear()
+            self.summary["worlds"] += 1
+        elif kind == "world_close":
+            info = wire.validate_world_close(message)
+            if info["id"] == self.world_id:
+                self.world_id = None
+                self.sections.clear()
+                self.block_ids.clear()
+        elif kind == "block_def":
+            info = wire.validate_block_def(message)
+            self.block_ids[info["id"]] = info
+        elif kind == "section_unload":
+            info = wire.validate_section_unload(message)
+            if info["world_id"] == self.world_id:
+                for entry in message["sections"]:
+                    if self.sections.pop(tuple(entry), None) is not None:
+                        self.summary["sections_unloaded"] += 1
+        elif kind == "player":
+            wire.validate_player(message)
+        elif kind == "pointer":
+            wire.validate_pointer(message)
+        elif kind == "focus":
+            wire.validate_focus(message)
+        elif kind == "input":
+            wire.validate_input(message)
+            self.summary["inputs"] += 1
+        elif kind == "input_reset":
+            wire.validate_input_reset(message)
+            self.summary["input_resets"] += 1
         elif kind == "switch":
             info = wire.validate_switch(message)
+            self.mode = "v1" if info["v1"] else "steve"
+            self.summary["mode_changes"] += 1
             self.send_json(wire.switch_ack_message(info["seq"], info["v1"]))
             self.summary["switch_acks"] += 1
         elif kind == "ping":
             ident, ts = wire.validate_ping(message)
             self.send_json(wire.pong_message(ident, ts))
         elif kind == "pong":
-            ident, ts = wire.validate_pong(message)
+            wire.validate_pong(message)
             self.summary["pongs"] += 1
-        elif kind == "input":
-            wire.validate_input(message)
-        elif kind == "input_reset":
-            wire.validate_input_reset(message)
-        elif kind == "focus":
-            wire.validate_focus(message)
-        elif kind == "player":
-            pass
-        elif kind == "world_close":
-            self.world_id = None
         else:
             log(f"logged {kind}: {json.dumps(message, sort_keys=True)[:200]}")
 
     def send_frame(self) -> None:
         assert self.width is not None and self.height is not None and self.slot_stride is not None
-        self.frame_id += 1
-        image = wire.build_color_slot(self.frame_id, self.width, self.height, self.slot_stride)
+        self.frame_id += self.args.frame_gap
+        purposes = self.plane_purposes
+        image = wire.build_slot(
+            self.frame_id,
+            self.width,
+            self.height,
+            self.slot_stride,
+            purposes=purposes,
+            origin=self.args.origin,
+            premultiplied=self.args.premultiplied,
+        )
+        stride = self.slot_stride
         if self.args.transport == "shm":
             mapping = self.mapping
             mailbox = self.mailbox
             assert mapping is not None and mailbox is not None
 
             def write_slot(slot: int) -> None:
-                base = wire.slot_offset(slot, self.slot_stride or 0)
-                mapping[base : base + (self.slot_stride or 0)] = image
+                base = wire.slot_offset(slot, stride)
+                mapping[base : base + stride] = image
 
             slot = mailbox.producer_publish(write_slot)
             log(f"published frame {self.frame_id} in slot {slot}")
@@ -279,8 +434,9 @@ class FakeUltrakill:
             assert sock is not None
             wire.send_record(sock, wire.KIND_FRAME, image)
             log(f"sent frame {self.frame_id} as a kind 3 record")
-        self.summary["frames_sent"] = self.frame_id
+        self.summary["frames_sent"] += 1
         self.summary["last_frame_id"] = self.frame_id
+        self.summary["planes"] = len(purposes)
 
     def cleanup(self) -> None:
         if self.mapping is not None:

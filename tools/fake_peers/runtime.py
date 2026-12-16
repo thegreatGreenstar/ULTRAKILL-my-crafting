@@ -23,14 +23,13 @@ from wire import (
     MAILBOX_OFFSET,
     MAILBOX_RESERVED_END,
     SLOT_COUNT,
-    Fields,
     MessageError,
     decode_mailbox,
     encode_json,
-    is_hex32,
     mailbox_word,
     parse_json_object,
-    validate_segment_header,
+    validate_rendezvous,
+    validate_segment_prefix,
 )
 
 
@@ -119,26 +118,7 @@ def read_rendezvous(path: str, expected_uid: int | None = None) -> dict[str, Any
             raise PeerError("unsafe", "rendezvous file is larger than expected")
     finally:
         os.close(fd)
-    obj = parse_json_object(raw)
-    f = Fields(obj, "rendezvous")
-    f.exact("magic", "UKMC")
-    f.exact("version", 1)
-    protocol_min = f.uint("protocol_min", 1, 65535)
-    protocol_max = f.uint("protocol_max", protocol_min, 65535)
-    session = f.hex32("session")
-    port = f.uint("port", 1, 65535)
-    token = f.hex32("token")
-    pid = f.uint("pid", 1, 4294967295)
-    if not is_hex32(session) or not is_hex32(token):
-        raise MessageError("bad_message", "rendezvous session or token is not lowercase hex")
-    return {
-        "protocol_min": protocol_min,
-        "protocol_max": protocol_max,
-        "session": session,
-        "port": port,
-        "token": token,
-        "pid": pid,
-    }
+    return validate_rendezvous(parse_json_object(raw))
 
 
 def create_frame_file(path: str, size: int) -> int:
@@ -303,7 +283,7 @@ def write_segment_prefix(mm: mmap.mmap, session: str, slot_stride: int) -> None:
 
 
 def check_segment_prefix(mm: mmap.mmap, session: str, slot_stride: int) -> None:
-    validate_segment_header(mm[:128], session, slot_stride)
+    validate_segment_prefix(mm[:128], session, slot_stride)
 
 
 def dump_summary(summary: dict[str, Any]) -> None:

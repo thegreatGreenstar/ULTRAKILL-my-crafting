@@ -4,8 +4,9 @@
 
 It creates a private session directory with a lock, a rendezvous file and a
 frame file, accepts the plugin connection, checks the handshake, exchanges
-scripted control messages, consumes frames from the shared mailbox or from
-TCP frame records and verifies their pixels.
+scripted control messages including a full world and input script, consumes
+frames from the shared mailbox or from TCP frame records and verifies their
+pixels.
 
 Usage example:
 
@@ -21,8 +22,8 @@ import secrets
 import socket
 import sys
 import time
-from typing import Any
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -42,12 +43,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--sessions", type=int, default=1)
     parser.add_argument("--expect-rejections", type=int, default=0)
     parser.add_argument("--connections", type=int, default=None)
-    parser.add_argument("--frames", type=int, default=5, help="frames the plugin must deliver")
+    parser.add_argument("--frames", type=int, default=5, help="last frame id the plugin must deliver")
     parser.add_argument("--width", type=int, default=64)
     parser.add_argument("--height", type=int, default=36)
     parser.add_argument("--max-planes", type=int, default=1)
     parser.add_argument("--heartbeat-ms", type=int, default=100)
     parser.add_argument("--timeout-ms", type=int, default=500)
+    parser.add_argument("--script", choices=("basic", "full"), default="basic")
     parser.add_argument("--accept-timeout", type=float, default=15.0)
     parser.add_argument("--read-timeout", type=float, default=10.0)
     return parser.parse_args(argv)
@@ -66,6 +68,7 @@ class FakeHorizon:
             "frames_verified": 0,
             "frames_stale": 0,
             "last_frame_id": 0,
+            "sections_sent": 0,
             "messages": {},
         }
         self.lock_fd: int | None = None
@@ -102,7 +105,6 @@ class FakeHorizon:
         self.listener.bind(("127.0.0.1", 0))
         self.listener.listen(1)
         port = self.listener.getsockname()[1]
-        st = os.fstat(self.frame_fd)
         runtime.write_rendezvous(
             str(self.rendezvous_path),
             {
@@ -151,6 +153,11 @@ class FakeHorizon:
     def send_json(self, conn: socket.socket, obj: dict[str, Any]) -> None:
         wire.send_record(conn, wire.KIND_JSON, wire.encode_json(obj))
         log(f"-> {obj['t']}")
+
+    def send_section(self, conn: socket.socket, payload: bytes) -> None:
+        wire.send_record(conn, wire.KIND_SECTION, payload)
+        self.summary["sections_sent"] += 1
+        log(f"-> section kind {payload[16]} at {len(payload)} bytes")
 
     def send_error(
         self,
@@ -220,13 +227,20 @@ class FakeHorizon:
                 raise PeerError("timeout", "no hello record")
             if record.kind != wire.KIND_JSON:
                 raise MessageError("bad_record", "first record is not a JSON hello")
-            hello = wire.parse_json_object(record.payload)
+            hello = wire.parse_json_message(record.payload)
             info = wire.validate_hello(hello, self.token)
             self.count("hello")
-            protocol = self.negotiate(info["protocol_min"], info["protocol_max"])
+            protocol = wire.negotiate_version(
+                wire.PROTOCOL_VERSION,
+                wire.PROTOCOL_VERSION,
+                info["protocol_min"],
+                info["protocol_max"],
+            )
             transport = info["transport"]
             self.summary["transport"] = transport
-            st = os.fstat(self.frame_fd)
+            frame_fd = self.frame_fd
+            assert frame_fd is not None
+            st = os.fstat(frame_fd)
             welcome = wire.welcome_message(
                 self.session,
                 transport,
@@ -248,7 +262,7 @@ class FakeHorizon:
             record = stream.read(a.accept_timeout)
             if record is None or record.kind != wire.KIND_JSON:
                 raise MessageError("handshake_failed", "no ready record after welcome")
-            ready = wire.parse_json_object(record.payload)
+            ready = wire.parse_json_message(record.payload)
             mapping = wire.validate_ready(ready, self.session, transport)
             self.count("ready")
             if transport == "shm":
@@ -264,52 +278,95 @@ class FakeHorizon:
             return True
         except MessageError as exc:
             log(f"rejecting connection: {exc}")
-            self.send_error(conn, exc.code, exc.detail, 1, 1)
+            low = high = None
+            if exc.code == "unsupported_version":
+                low = high = wire.PROTOCOL_VERSION
+            self.send_error(conn, exc.code, exc.detail, low, high)
             return False
         except (ConnectionError, OSError) as exc:
             log(f"connection failed: {exc}")
             return False
 
-    def negotiate(self, low: int, high: int) -> int:
-        mine_low = mine_high = wire.PROTOCOL_VERSION
-        common_low = max(low, mine_low)
-        common_high = min(high, mine_high)
-        if common_low > common_high:
-            raise MessageError(
-                "unsupported_version",
-                f"plugin range {low}..{high} does not intersect {mine_low}..{mine_high}",
-            )
-        return common_high
-
-    def run_session(self, conn: socket.socket, stream: RecordStream, transport: str) -> None:
+    def run_session(
+        self, conn: socket.socket, stream: RecordStream, transport: str
+    ) -> None:
         a = self.args
         self.send_json(conn, wire.focus_message(True, True))
-        self.send_json(conn, wire.world_message(1, "minecraft:overworld", -64, 320, [0.5, 64.0, 0.5]))
+        self.send_json(
+            conn, wire.world_message(1, "minecraft:overworld", -64, 320, [0.5, 64.0, 0.5])
+        )
         switch_seq = 1
-        self.send_json(conn, wire.switch_message(switch_seq, True, "link_ready"))
-        input_seq = 1
-        self.send_json(conn, wire.input_message(input_seq, [0.0, 1.0], [0.0, 0.0], 0, ["forward"]))
+        switch_v1 = True
+        self.send_json(conn, wire.switch_message(switch_seq, switch_v1, "link_ready"))
+        self.send_json(
+            conn, wire.input_message(1, [0.0, 1.0], [0.0, 0.0], 0, ["forward"])
+        )
         ping_id = 0
         ping_ts = int(time.monotonic() * 1000)
         self.send_json(conn, wire.ping_message(ping_id, ping_ts))
+        if a.script == "full":
+            self.send_json(conn, wire.block_def_message(1, "minecraft:stone"))
+            self.send_json(
+                conn,
+                wire.block_def_message(
+                    2,
+                    "minecraft:oak_stairs",
+                    shape="stairs",
+                    boxes=[[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]],
+                ),
+            )
+            self.send_section(conn, wire.build_section(1, 0, 0, 0, 0))
+            self.send_section(conn, wire.build_section(1, 1, 0, 0, 1, block_id=1))
+            self.send_section(
+                conn,
+                wire.build_section(
+                    1,
+                    2,
+                    0,
+                    0,
+                    2,
+                    palette=(0, 1, 2),
+                    cells=tuple(index % 3 for index in range(4096)),
+                ),
+            )
+            self.send_json(
+                conn, wire.player_message(1, [0.5, 64.0, 0.5], [90.0, 0.0], 0.75)
+            )
+            self.send_json(conn, wire.pointer_message(1, 0.25, 0.75, True))
 
+        second_batch = False
+        last_state_seq = 0
+        last_hud_seq = 0
         while True:
             if transport == "shm":
                 self.consume_frames()
+            if a.script == "full" and not second_batch and self.summary["frames_verified"] >= 1:
+                second_batch = True
+                self.send_json(conn, wire.section_unload_message(1, [[1, 0, 0]]))
+                self.send_json(conn, wire.world_close_message(1))
+                self.send_json(
+                    conn,
+                    wire.world_message(2, "minecraft:the_nether", 0, 256, [0.5, 80.0, 0.5]),
+                )
+                switch_seq = 2
+                switch_v1 = False
+                self.send_json(conn, wire.switch_message(switch_seq, switch_v1, "toggle"))
+                self.send_json(conn, wire.input_reset_message(1, "switch_to_steve"))
+                self.send_json(conn, wire.focus_message(False, False))
             record = stream.read(0.05)
             if record is None:
                 continue
             if record.kind == wire.KIND_FRAME:
+                if transport != "tcp":
+                    raise MessageError("bad_record", "frame record on a shm session")
                 info = wire.validate_slot(
                     record.payload, a.width, a.height, a.max_planes, self.slot_stride
                 )
                 self.check_frame(info, record.payload)
-                if self.summary["frames_verified"] >= a.frames:
-                    log("received all expected frames")
                 continue
             if record.kind != wire.KIND_JSON:
                 raise MessageError("bad_record", f"plugin sent record kind {record.kind}")
-            message = wire.parse_json_object(record.payload)
+            message = wire.parse_json_message(record.payload)
             kind = wire.type_of(message)
             self.count(kind)
             log(f"<- {kind}")
@@ -320,15 +377,23 @@ class FakeHorizon:
                 info = wire.validate_error(message)
                 raise PeerError("peer_error", f"plugin reported {info}")
             if kind == "state":
-                wire.validate_state(message)
+                info = wire.validate_state(message)
+                if info["seq"] <= last_state_seq:
+                    raise PeerError("stale", f"state seq {info['seq']} after {last_state_seq}")
+                last_state_seq = info["seq"]
             elif kind == "hud":
-                wire.validate_hud(message)
+                info = wire.validate_hud(message)
+                if info["seq"] <= last_hud_seq:
+                    raise PeerError("stale", f"hud seq {info['seq']} after {last_hud_seq}")
+                last_hud_seq = info["seq"]
             elif kind == "switch_ack":
                 ack = wire.validate_switch_ack(message)
                 if ack["seq"] != switch_seq:
                     raise PeerError("stale", "switch_ack does not match the request")
-                if not ack["ok"] or not ack["v1"]:
-                    raise PeerError("switch", "switch_ack did not apply v1 mode")
+                if not ack["ok"]:
+                    raise PeerError("switch", "switch_ack reports failure")
+                if ack["v1"] != switch_v1:
+                    raise PeerError("switch", "switch_ack does not report the requested mode")
             elif kind == "pong":
                 ident, ts = wire.validate_pong(message)
                 if ident != ping_id or ts != ping_ts:
@@ -336,8 +401,6 @@ class FakeHorizon:
             elif kind == "ping":
                 ident, ts = wire.validate_ping(message)
                 self.send_json(conn, wire.pong_message(ident, ts))
-            elif kind == "input_reset":
-                wire.validate_input_reset(message)
             else:
                 log(f"logged {kind}: {json.dumps(message, sort_keys=True)[:200]}")
         if transport == "shm":

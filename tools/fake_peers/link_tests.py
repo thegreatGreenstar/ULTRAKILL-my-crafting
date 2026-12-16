@@ -3,7 +3,9 @@
 
 Each scenario starts the fake mod in its own process, waits for its rendezvous
 file, runs one or more fake plugin processes against it and checks both
-processes' JSON summaries. No game and no Rust or .NET toolchain is needed.
+processes' JSON summaries. Some scenarios instead check the wire helpers
+against the shared protocol fixtures or the session directory's security
+checks. No game and no Rust or .NET toolchain is needed.
 
 Run all scenarios with ``python3 tools/fake_peers/run_link_tests.py`` or through
 ``tests/test_fake_peers.py`` in the normal unittest command.
@@ -40,6 +42,7 @@ class ScenarioResult:
         self.detail: str = ""
         self.mod: PeerProcess = {"returncode": 0, "stdout": "", "stderr": ""}
         self.plugins: list[PeerProcess] = []
+        self.token: str = ""
 
     def fail(self, detail: str) -> "ScenarioResult":
         self.status = "FAIL"
@@ -89,6 +92,26 @@ def _run_plugin(runtime_dir: str, args: list[str]) -> PeerProcess:
     }
 
 
+def _run_mod(runtime_dir: str, *extra: str) -> PeerProcess:
+    command = [sys.executable, str(HORIZON), "--runtime-dir", runtime_dir, *extra]
+    completed = subprocess.run(
+        command, capture_output=True, text=True, timeout=PEER_TIMEOUT, cwd=str(HERE)
+    )
+    return {"returncode": completed.returncode, "stdout": completed.stdout, "stderr": completed.stderr}
+
+
+def _wait_for_rendezvous(runtime_dir: str, mod: subprocess.Popen) -> bool:
+    path = os.path.join(runtime_dir, "rendezvous.json")
+    deadline = time.monotonic() + 15
+    while not os.path.exists(path):
+        if mod.poll() is not None:
+            return False
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.02)
+    return True
+
+
 def run_pair(
     name: str, mod_args: list[str], plugin_runs: list[list[str]], work_dir: str
 ) -> ScenarioResult:
@@ -103,19 +126,18 @@ def run_pair(
         cwd=str(HERE),
     )
     try:
-        rendezvous = os.path.join(runtime_dir, "rendezvous.json")
-        deadline = time.monotonic() + 15
-        while not os.path.exists(rendezvous):
-            if mod.poll() is not None:
-                stdout, stderr = mod.communicate()
-                result.mod = {"returncode": mod.returncode, "stdout": stdout, "stderr": stderr}
-                return result.fail(f"fake mod exited before writing the rendezvous file\n{_describe('mod', result.mod)}")
-            if time.monotonic() >= deadline:
-                mod.kill()
-                stdout, stderr = mod.communicate()
-                result.mod = {"returncode": mod.returncode, "stdout": stdout, "stderr": stderr}
-                return result.fail(f"timed out waiting for the rendezvous file\n{_describe('mod', result.mod)}")
-            time.sleep(0.02)
+        if not _wait_for_rendezvous(runtime_dir, mod):
+            stdout, stderr = mod.communicate()
+            result.mod = {"returncode": mod.returncode, "stdout": stdout, "stderr": stderr}
+            return result.fail(
+                "the fake mod did not write its rendezvous file\n" + _describe("mod", result.mod)
+            )
+        rendezvous_path = os.path.join(runtime_dir, "rendezvous.json")
+        try:
+            with open(rendezvous_path, encoding="utf-8") as handle:
+                result.token = str(json.load(handle).get("token", ""))
+        except (OSError, json.JSONDecodeError):
+            result.token = ""
         for plugin_args in plugin_runs:
             result.plugins.append(_run_plugin(runtime_dir, plugin_args))
         stdout, stderr = mod.communicate(timeout=PEER_TIMEOUT)
@@ -124,7 +146,9 @@ def run_pair(
         mod.kill()
         stdout, stderr = mod.communicate()
         result.mod = {"returncode": mod.returncode, "stdout": stdout, "stderr": stderr}
-        return result.fail(f"fake mod did not finish in {PEER_TIMEOUT}s\n{_describe('mod', result.mod)}")
+        return result.fail(
+            f"the fake mod did not finish in {PEER_TIMEOUT}s\n" + _describe("mod", result.mod)
+        )
     finally:
         if mod.poll() is None:
             mod.kill()
@@ -147,6 +171,12 @@ def _check_common(result: ScenarioResult, problems: list[str]) -> None:
             f"plugin run {index} exited {plugin.get('returncode')}",
             problems,
         )
+    if result.token:
+        for label, process in [("mod", result.mod)] + [
+            (f"plugin {index}", plugin) for index, plugin in enumerate(result.plugins)
+        ]:
+            leaked = result.token in process["stdout"] or result.token in process["stderr"]
+            _check(not leaked, f"{label} logs contain the session token", problems)
 
 
 def _finalize(result: ScenarioResult, problems: list[str]) -> ScenarioResult:
@@ -159,18 +189,41 @@ def _finalize(result: ScenarioResult, problems: list[str]) -> ScenarioResult:
     return result.pass_()
 
 
-ScenarioFunction = Callable[[str], ScenarioResult]
+class PairCase(TypedDict):
+    label: str
+    mod: list[str]
+    plugin: list[str]
+    check: Callable[[ScenarioResult, list[str]], None]
 
 
-def scenario(name: str) -> Callable[[ScenarioFunction], ScenarioFunction]:
-    def register(function: ScenarioFunction) -> ScenarioFunction:
+def _run_many(name: str, cases: list[PairCase], work_dir: str) -> ScenarioResult:
+    problems: list[str] = []
+    details: list[str] = []
+    for case in cases:
+        pair = run_pair(f"{name}/{case['label']}", case["mod"], [case["plugin"]], work_dir)
+        local: list[str] = []
+        _check_common(pair, local)
+        case["check"](pair, local)
+        if local:
+            problems.extend(f"{case['label']}: {problem}" for problem in local)
+            details.append(_describe("mod", pair.mod))
+            for index, plugin in enumerate(pair.plugins):
+                details.append(_describe(f"plugin {index}", plugin))
+    result = ScenarioResult(name)
+    if problems:
+        return result.fail("; ".join(problems) + "\n" + "\n".join(details))
+    return result.pass_()
+
+
+def scenario(name: str) -> Callable[[Callable[[str], ScenarioResult]], Callable[[str], ScenarioResult]]:
+    def register(function: Callable[[str], ScenarioResult]) -> Callable[[str], ScenarioResult]:
         SCENARIOS[name] = function
         return function
 
     return register
 
 
-SCENARIOS: dict[str, ScenarioFunction] = {}
+SCENARIOS: dict[str, Callable[[str], ScenarioResult]] = {}
 
 
 @scenario("shm_link")
@@ -206,8 +259,7 @@ def tcp_link(work_dir: str) -> ScenarioResult:
 def shm_burst(work_dir: str) -> ScenarioResult:
     """Unpaced producer: newest frame wins, the last id always arrives."""
     result = run_pair(
-        "shm_burst",
-        ["--frames", "20"], [["--transport", "shm", "--frames", "20", "--pace", "off"]], work_dir
+        "shm_burst", ["--frames", "20"], [["--transport", "shm", "--frames", "20", "--pace", "off"]], work_dir
     )
     problems: list[str] = []
     _check_common(result, problems)
@@ -217,6 +269,60 @@ def shm_burst(work_dir: str) -> ScenarioResult:
     _check(plugin.get("last_frame_id") == 20, f"plugin last frame id {plugin.get('last_frame_id')}", problems)
     _check(mod.get("frames_verified", 0) >= 1, "mod verified no frames", problems)
     _check(mod.get("frames_stale") == 0, f"mod saw {mod.get('frames_stale')} stale frames", problems)
+    return _finalize(result, problems)
+
+
+@scenario("full_message_set")
+def full_message_set(work_dir: str) -> ScenarioResult:
+    """Every mod-to-plugin message, all three section kinds and two worlds."""
+    result = run_pair("full_message_set", ["--script", "full", "--frames", "5"], [["--frames", "5"]], work_dir)
+    problems: list[str] = []
+    _check_common(result, problems)
+    mod = _summary(result.mod)
+    plugin = _summary(result.plugins[0]) if result.plugins else {}
+    _check(mod.get("sections_sent") == 3, f"mod sent {mod.get('sections_sent')} sections", problems)
+    _check(plugin.get("sections_loaded") == 3, f"plugin loaded {plugin.get('sections_loaded')} sections", problems)
+    _check(plugin.get("sections_unloaded") == 1, f"plugin unloaded {plugin.get('sections_unloaded')} sections", problems)
+    _check(plugin.get("worlds") == 2, f"plugin saw {plugin.get('worlds')} worlds", problems)
+    _check(plugin.get("mode_changes") == 2, f"plugin applied {plugin.get('mode_changes')} switches", problems)
+    _check(plugin.get("inputs", 0) >= 1, "plugin received no input snapshot", problems)
+    _check(plugin.get("input_resets") == 1, f"plugin saw {plugin.get('input_resets')} input resets", problems)
+    _check(mod.get("frames_verified") == 5, f"mod verified {mod.get('frames_verified')} frames", problems)
+    return _finalize(result, problems)
+
+
+@scenario("plane_matrix")
+def plane_matrix(work_dir: str) -> ScenarioResult:
+    """All three plane purposes, R8 padding, bottom-left origin and premultiplied color."""
+    result = run_pair(
+        "plane_matrix",
+        ["--max-planes", "3", "--frames", "3"],
+        [["--plane-set", "all", "--origin", "1", "--premultiplied", "--frames", "3"]],
+        work_dir,
+    )
+    problems: list[str] = []
+    _check_common(result, problems)
+    mod = _summary(result.mod)
+    plugin = _summary(result.plugins[0]) if result.plugins else {}
+    _check(mod.get("frames_verified") == 3, f"mod verified {mod.get('frames_verified')} frames", problems)
+    _check(plugin.get("planes") == 3, f"plugin sent {plugin.get('planes')} planes", problems)
+    _check(plugin.get("origin") == 1, "plugin did not send bottom-left origin", problems)
+    _check(plugin.get("premultiplied") is True, "plugin did not send premultiplied color", problems)
+    _check(mod.get("frames_stale") == 0, f"mod saw {mod.get('frames_stale')} stale frames", problems)
+    return _finalize(result, problems)
+
+
+@scenario("frame_gaps")
+def frame_gaps(work_dir: str) -> ScenarioResult:
+    """Frame ids may have gaps when frames are skipped."""
+    result = run_pair("frame_gaps", ["--frames", "15"], [["--frame-gap", "3", "--frames", "5"]], work_dir)
+    problems: list[str] = []
+    _check_common(result, problems)
+    mod = _summary(result.mod)
+    plugin = _summary(result.plugins[0]) if result.plugins else {}
+    _check(mod.get("last_frame_id") == 15, f"mod last frame id {mod.get('last_frame_id')}", problems)
+    _check(mod.get("frames_verified") == 5, f"mod verified {mod.get('frames_verified')} frames", problems)
+    _check(plugin.get("last_frame_id") == 15, f"plugin last frame id {plugin.get('last_frame_id')}", problems)
     return _finalize(result, problems)
 
 
@@ -284,6 +390,156 @@ def mapping_mismatch(work_dir: str) -> ScenarioResult:
     )
     _check(mod.get("rejected") == 1, f"mod rejected {mod.get('rejected')} connections", problems)
     return _finalize(result, problems)
+
+
+@scenario("record_faults")
+def record_faults(work_dir: str) -> ScenarioResult:
+    faults = [
+        ("record-magic", "bad_record"),
+        ("record-flags", "bad_record"),
+        ("record-reserved", "bad_record"),
+        ("record-kind", "bad_record"),
+        ("record-oversize", "message_too_large"),
+        ("bad-json", "bad_message"),
+    ]
+
+    def check(pair: ScenarioResult, problems: list[str], code: str) -> None:
+        mod = _summary(pair.mod)
+        plugin = _summary(pair.plugins[0]) if pair.plugins else {}
+        _check(mod.get("rejected") == 1, f"mod rejected {mod.get('rejected')} connections", problems)
+        _check(plugin.get("rejected") == code, f"plugin saw {plugin.get('rejected')}", problems)
+
+    cases: list[PairCase] = [
+        {
+            "label": fault,
+            "mod": ["--sessions", "0", "--connections", "1", "--expect-rejections", "1"],
+            "plugin": ["--fault", fault, "--expect-error", code],
+            "check": lambda pair, problems, code=code: check(pair, problems, code),
+        }
+        for fault, code in faults
+    ]
+    return _run_many("record_faults", cases, work_dir)
+
+
+@scenario("handshake_faults")
+def handshake_faults(work_dir: str) -> ScenarioResult:
+    faults = [
+        ("hello-side", [], ["--fault", "hello-side", "--expect-error", "bad_message"]),
+        ("hello-range", [], ["--fault", "hello-range", "--expect-error", "bad_message"]),
+        ("ready-session", [], ["--fault", "ready-session", "--expect-error", "handshake_failed"]),
+        ("missing-mapping", [], ["--fault", "missing-mapping", "--expect-error", "bad_message"]),
+        (
+            "mapping-on-tcp",
+            [],
+            ["--transport", "tcp", "--fault", "mapping-on-tcp", "--expect-error", "bad_message"],
+        ),
+        ("frame-on-shm", [], ["--fault", "frame-on-shm", "--expect-error", "bad_record"]),
+    ]
+
+    def check(pair: ScenarioResult, problems: list[str], code: str) -> None:
+        mod = _summary(pair.mod)
+        plugin = _summary(pair.plugins[0]) if pair.plugins else {}
+        _check(mod.get("rejected") == 1, f"mod rejected {mod.get('rejected')} connections", problems)
+        _check(plugin.get("rejected") == code, f"plugin saw {plugin.get('rejected')}", problems)
+
+    cases: list[PairCase] = [
+        {
+            "label": label,
+            "mod": ["--sessions", "0", "--connections", "1", "--expect-rejections", "1", *mod_extra],
+            "plugin": plugin_args,
+            "check": lambda pair, problems, code=plugin_args[-1]: check(pair, problems, code),
+        }
+        for label, mod_extra, plugin_args in faults
+    ]
+    return _run_many("handshake_faults", cases, work_dir)
+
+
+@scenario("rendezvous_security")
+def rendezvous_security(work_dir: str) -> ScenarioResult:
+    result = ScenarioResult("rendezvous_security")
+    problems: list[str] = []
+
+    real = os.path.join(work_dir, "real-dir")
+    os.makedirs(real, mode=0o700, exist_ok=True)
+    link = os.path.join(work_dir, "link-dir")
+    if not os.path.islink(link):
+        os.symlink(real, link)
+    process = _run_mod(link)
+    _check(process["returncode"] != 0, "a symlinked runtime dir was accepted", problems)
+    _check(
+        str(_summary(process).get("error", "")).startswith("unsafe"),
+        f"symlink error {_summary(process).get('error')}",
+        problems,
+    )
+
+    loose = os.path.join(work_dir, "loose-dir")
+    os.makedirs(loose, exist_ok=True)
+    os.chmod(loose, 0o755)
+    process = _run_mod(loose)
+    _check(process["returncode"] != 0, "a 0755 runtime dir was accepted", problems)
+    _check(
+        str(_summary(process).get("error", "")).startswith("unsafe"),
+        f"mode error {_summary(process).get('error')}",
+        problems,
+    )
+
+    busy = os.path.join(work_dir, "busy-dir")
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            str(HORIZON),
+            "--runtime-dir",
+            busy,
+            "--sessions",
+            "0",
+            "--connections",
+            "1",
+            "--accept-timeout",
+            "2",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=str(HERE),
+    )
+    try:
+        if not _wait_for_rendezvous(busy, holder):
+            problems.append("the lock holder did not start")
+        else:
+            process = _run_mod(busy)
+            _check(process["returncode"] != 0, "a second session took the lock", problems)
+            _check(
+                str(_summary(process).get("error", "")).startswith("busy"),
+                f"lock error {_summary(process).get('error')}",
+                problems,
+            )
+    finally:
+        holder.communicate(timeout=PEER_TIMEOUT)
+    if problems:
+        return result.fail("; ".join(problems))
+    return result.pass_()
+
+
+@scenario("fixture_agreement")
+def fixture_agreement(work_dir: str) -> ScenarioResult:
+    import fixture_check
+
+    result = ScenarioResult("fixture_agreement")
+    try:
+        summary = fixture_check.run()
+    except fixture_check.FixtureFailure as exc:
+        return result.fail(str(exc))
+    problems: list[str] = []
+    _check(
+        summary["invalid"] == summary["invalid_agreed"],
+        f"{summary['invalid'] - summary['invalid_agreed']} invalid JSON cases not enforced",
+        problems,
+    )
+    _check(not summary["wrong_code"], f"wrong error codes: {summary['wrong_code']}", problems)
+    _check(not summary["accepted_invalid"], f"accepted invalid: {summary['accepted_invalid']}", problems)
+    if problems:
+        return result.fail("; ".join(problems) + f"\n{json.dumps(summary, sort_keys=True)}")
+    return result.pass_(json.dumps(summary, sort_keys=True))
 
 
 def run_scenario(name: str, work_dir: str | None = None) -> ScenarioResult:

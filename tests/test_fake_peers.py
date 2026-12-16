@@ -24,6 +24,50 @@ class FakePeerScenarios(unittest.TestCase):
                     result = link_tests.run_scenario(name, work_dir)
                     self.assertEqual(result.status, "PASS", result.detail)
 
+    def test_mailbox_transitions(self) -> None:
+        import mmap
+        import os
+
+        import runtime
+        import wire
+
+        with tempfile.TemporaryDirectory() as work:
+            path = os.path.join(work, "frame.bin")
+            fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                size = wire.segment_size(704)
+                os.ftruncate(fd, size)
+                mapping = mmap.mmap(fd, size)
+                try:
+                    runtime.write_segment_prefix(mapping, "00" * 16, 704)
+                    mailbox = runtime.Mailbox(mapping, fd)
+                    mailbox.initialise()
+                    self.assertIsNone(mailbox.consumer_take())
+                    written: list[int] = []
+
+                    def write(slot: int) -> None:
+                        written.append(slot)
+
+                    self.assertEqual(mailbox.producer_publish(write), 1)
+                    self.assertEqual(mailbox.producer_publish(write), 2)
+                    self.assertEqual(mailbox.consumer_take(), 2)
+                    self.assertEqual(mailbox.producer_publish(write), 0)
+                    self.assertEqual(mailbox.consumer_take(), 0)
+                    self.assertIsNone(mailbox.consumer_take())
+                    self.assertEqual(written, [1, 2, 0])
+                finally:
+                    mapping.close()
+            finally:
+                os.close(fd)
+
+    def test_mailbox_word_rejects(self) -> None:
+        import wire
+
+        for word in (1 << 5, 3, 3 << 2):
+            with self.assertRaises(wire.MessageError) as caught:
+                wire.decode_mailbox(word)
+            self.assertEqual(caught.exception.code, "frame_invalid")
+
     def test_annotations(self) -> None:
         import ast
 

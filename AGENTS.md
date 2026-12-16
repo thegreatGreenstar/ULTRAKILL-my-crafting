@@ -31,7 +31,7 @@ The project is in its early phase. The shared protocol types exist under `protoc
 | Architecture and decisions log | `docs/design.md` |
 | Wire protocol contract | `docs/protocol.md` |
 | Shared protocol types and fixtures | `protocol/` (`README.md`, `fixtures/`, `rust/`, `csharp/`) |
-| Fake peer link and frame tests | `tools/fake_peers/` (`README.md`, `wire.py`, `runtime.py`, `fake_horizon.py`, `fake_ultrakill.py`, `link_tests.py`, `run_link_tests.py`) |
+| Fake peer link and frame tests | `tools/fake_peers/` (`README.md`, `wire.py`, `runtime.py`, `fake_horizon.py`, `fake_ultrakill.py`, `link_tests.py`, `run_link_tests.py`, `fixture_check.py`) |
 | Horizon platform notes | `docs/horizon.md` |
 | UKPassthrough reference notes | `docs/upstream.md` |
 | Linux plan and local Proton setup | `docs/linux.md` |

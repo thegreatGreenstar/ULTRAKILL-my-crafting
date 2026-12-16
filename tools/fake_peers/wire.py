@@ -82,6 +82,32 @@ ERROR_CODES = frozenset(
     )
 )
 
+ACTION_NAMES = frozenset(
+    (
+        "forward",
+        "back",
+        "left",
+        "right",
+        "jump",
+        "dash",
+        "slide",
+        "slam",
+        "fire",
+        "alt_fire",
+        "weapon_next",
+        "weapon_prev",
+        "weapon_1",
+        "weapon_2",
+        "weapon_3",
+        "weapon_4",
+        "weapon_5",
+        "punch",
+        "hook",
+        "parry",
+        "interact",
+    )
+)
+
 KNOWN_TYPES = frozenset(
     (
         "hello",
@@ -130,6 +156,23 @@ def align4(value: int) -> int:
 
 def align_up(value: int, multiple: int) -> int:
     return ((value + multiple - 1) // multiple) * multiple
+
+
+def floor_div(value: int, divisor: int) -> int:
+    """Floor division, rounding toward negative infinity as the protocol says."""
+    return value // divisor
+
+
+def negotiate_version(mine_min: int, mine_max: int, peer_min: int, peer_max: int) -> int:
+    """Highest version inside both inclusive ranges."""
+    low = max(mine_min, peer_min)
+    high = min(mine_max, peer_max)
+    if low > high:
+        raise MessageError(
+            "unsupported_version",
+            f"peer range {peer_min}..{peer_max} does not intersect {mine_min}..{mine_max}",
+        )
+    return high
 
 
 def is_hex32(value: object) -> bool:
@@ -299,6 +342,17 @@ def parse_json_object(payload: bytes) -> dict[str, Any]:
     return value
 
 
+def parse_json_message(payload: bytes) -> dict[str, Any]:
+    """Parse one control record payload after enforcing its size caps."""
+    if len(payload) < MIN_JSON_PAYLOAD:
+        raise MessageError("bad_record", f"JSON record is {len(payload)} bytes, below the minimum")
+    if len(payload) > MAX_JSON_PAYLOAD:
+        raise MessageError(
+            "message_too_large", f"JSON record is {len(payload)} bytes, above the maximum"
+        )
+    return parse_json_object(payload)
+
+
 def encode_json(obj: dict[str, Any]) -> bytes:
     return json.dumps(obj, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode(
         "utf-8"
@@ -447,14 +501,12 @@ def hello_message(
     }
 
 
-def validate_hello(obj: dict[str, Any], expected_token: str) -> dict[str, Any]:
+def validate_hello_shape(obj: dict[str, Any]) -> dict[str, Any]:
     f = Fields(obj, "hello")
     f.exact("t", "hello")
     token = f.string("token", exact_len=32)
     if not is_hex32(token):
-        raise MessageError("auth_failed", "hello token is not 32 lowercase hex characters")
-    if not hmac.compare_digest(token, expected_token):
-        raise MessageError("auth_failed", "hello token does not match the session token")
+        raise bad("hello.token is not 32 lowercase hex characters")
     f.exact("side", "ultrakill")
     protocol_min = f.uint("protocol_min", 1, 65535)
     protocol_max = f.uint("protocol_max", protocol_min, 65535)
@@ -463,11 +515,19 @@ def validate_hello(obj: dict[str, Any], expected_token: str) -> dict[str, Any]:
     f.string("game", min_len=1, max_len=64)
     pid = f.uint("pid", 1, 4294967295)
     return {
+        "token": token,
         "protocol_min": protocol_min,
         "protocol_max": protocol_max,
         "transport": transport,
         "pid": pid,
     }
+
+
+def validate_hello(obj: dict[str, Any], expected_token: str) -> dict[str, Any]:
+    info = validate_hello_shape(obj)
+    if not hmac.compare_digest(info["token"], expected_token):
+        raise MessageError("auth_failed", "hello token does not match the session token")
+    return info
 
 
 def welcome_message(
@@ -516,25 +576,13 @@ def welcome_message(
     }
 
 
-def validate_welcome(
-    obj: dict[str, Any],
-    session: str,
-    requested_transport: str,
-    protocol_min: int,
-    protocol_max: int,
-) -> dict[str, Any]:
+def validate_welcome_shape(obj: dict[str, Any]) -> dict[str, Any]:
     f = Fields(obj, "welcome")
     f.exact("t", "welcome")
     f.exact("side", "horizon")
     protocol = f.uint("protocol", 1, 65535)
-    if protocol < protocol_min or protocol > protocol_max:
-        raise MessageError("unsupported_version", f"welcome protocol {protocol} is outside the plugin range")
-    got_session = f.hex32("session")
-    if got_session != session:
-        raise MessageError("handshake_failed", "welcome session does not match the rendezvous file")
+    session = f.hex32("session")
     transport = f.choice("transport", ("shm", "tcp"))
-    if transport != requested_transport:
-        raise MessageError("handshake_failed", "welcome transport does not match the request")
     frame = Fields(f.object("frame"), "welcome.frame")
     frame.exact("slot_count", SLOT_COUNT)
     frame.exact("slot_header_size", SLOT_HEADER_SIZE)
@@ -544,13 +592,14 @@ def validate_welcome(
     width = frame.uint("width_max", 1, MAX_PLANE_DIMENSION)
     height = frame.uint("height_max", 1, MAX_PLANE_DIMENSION)
     max_planes = frame.uint("max_planes", 1, MAX_PLANE_COUNT)
-    expected_stride = expected_slot_stride(width, height, max_planes)
-    if stride != expected_stride:
-        raise bad(
-            f"welcome.frame.slot_stride is {stride}, expected {expected_stride} from the plane sizes"
-        )
-    result = {
+    expected = expected_slot_stride(width, height, max_planes)
+    if stride != expected:
+        raise bad(f"welcome.frame.slot_stride is {stride}, expected {expected}")
+    if plane_payload_size(width, height, max_planes) > MAX_PLANE_BYTES:
+        raise bad("welcome frame planes exceed the 4 MiB cap")
+    result: dict[str, Any] = {
         "protocol": protocol,
+        "session": session,
         "transport": transport,
         "slot_stride": stride,
         "width": width,
@@ -562,7 +611,7 @@ def validate_welcome(
         if file_name != f"frame-{session}.bin":
             raise bad("welcome.frame.file is not frame-<session>.bin")
         size = frame.uint("size", 0, 2**64 - 1)
-        if size != SLOT0_OFFSET + SLOT_COUNT * stride:
+        if size != segment_size(stride):
             raise bad("welcome.frame.size does not match 128 + 3 * slot_stride")
         dev = frame.string("dev", min_len=1, max_len=20)
         ino = frame.string("ino", min_len=1, max_len=20)
@@ -581,6 +630,26 @@ def validate_welcome(
     return result
 
 
+def validate_welcome(
+    obj: dict[str, Any],
+    session: str,
+    requested_transport: str,
+    protocol_min: int,
+    protocol_max: int,
+) -> dict[str, Any]:
+    info = validate_welcome_shape(obj)
+    if info["protocol"] < protocol_min or info["protocol"] > protocol_max:
+        raise MessageError(
+            "unsupported_version",
+            f"welcome protocol {info['protocol']} is outside the plugin range",
+        )
+    if info["session"] != session:
+        raise MessageError("handshake_failed", "welcome session does not match the rendezvous file")
+    if info["transport"] != requested_transport:
+        raise MessageError("handshake_failed", "welcome transport does not match the request")
+    return info
+
+
 def ready_message(
     session: str, transport: str, mapping: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -590,27 +659,33 @@ def ready_message(
     return obj
 
 
-def validate_ready(obj: dict[str, Any], session: str, transport: str) -> dict[str, Any]:
+def validate_ready_shape(obj: dict[str, Any]) -> dict[str, Any]:
     f = Fields(obj, "ready")
     f.exact("t", "ready")
-    got_session = f.hex32("session")
-    if got_session != session:
-        raise MessageError("handshake_failed", "ready session does not match the welcome session")
-    got_transport = f.choice("transport", ("shm", "tcp"))
-    if got_transport != transport:
-        raise MessageError("handshake_failed", "ready transport does not match the welcome transport")
-    result = {}
+    session = f.hex32("session")
+    transport = f.choice("transport", ("shm", "tcp"))
+    mapping = None
     if transport == "shm":
-        mapping = Fields(f.object("mapping"), "ready.mapping")
-        result["dev"] = mapping.string("dev", min_len=1, max_len=20)
-        result["ino"] = mapping.string("ino", min_len=1, max_len=20)
-        result["size"] = mapping.uint("size", 0, 2**64 - 1)
-        for name in ("dev", "ino"):
-            if not result[name].isdigit():
+        m = Fields(f.object("mapping"), "ready.mapping")
+        dev = m.string("dev", min_len=1, max_len=20)
+        ino = m.string("ino", min_len=1, max_len=20)
+        size = m.uint("size", 0, 2**64 - 1)
+        for name, value in (("dev", dev), ("ino", ino)):
+            if not value.isdigit():
                 raise bad(f"ready.mapping.{name} is not a decimal uint64")
+        mapping = {"dev": dev, "ino": ino, "size": size}
     elif "mapping" in obj:
         raise bad("ready.mapping is present for a tcp transport")
-    return result
+    return {"session": session, "transport": transport, "mapping": mapping}
+
+
+def validate_ready(obj: dict[str, Any], session: str, transport: str) -> dict[str, Any]:
+    info = validate_ready_shape(obj)
+    if info["session"] != session:
+        raise MessageError("handshake_failed", "ready session does not match the welcome session")
+    if info["transport"] != transport:
+        raise MessageError("handshake_failed", "ready transport does not match the welcome transport")
+    return info["mapping"] or {}
 
 
 def ready_ack_message(session: str) -> dict[str, Any]:
@@ -800,6 +875,8 @@ def validate_input(obj: dict[str, Any]) -> dict[str, Any]:
     for action in actions:
         if not isinstance(action, str):
             raise bad("input.actions entry is not a string")
+        if action not in ACTION_NAMES:
+            raise bad(f"input.actions has unknown action {action!r}")
     return {"seq": seq}
 
 
@@ -847,11 +924,14 @@ def validate_state(obj: dict[str, Any]) -> dict[str, Any]:
             if not math.isfinite(float(value)):
                 raise bad(f"state.{name} entry is not finite")
     rot = f.array("rot", length=3)
-    for value in rot:
+    for index, value in enumerate(rot):
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise bad("state.rot entry is not a number")
         if not math.isfinite(float(value)):
             raise bad("state.rot entry is not finite")
+        bound = 90 if index == 1 else 180
+        if not -bound <= float(value) <= bound:
+            raise bad(f"state.rot entry {index} is outside -{bound}..{bound}")
     f.number("fov", 1, 179)
     f.boolean("on_ground")
     return {"seq": seq, "world_id": world_id, "mode": mode}
@@ -905,6 +985,321 @@ def validate_hud(obj: dict[str, Any]) -> dict[str, Any]:
     notice.string("text", max_len=128)
     notice.uint("ttl_ms", 0, 4294967295)
     return {"seq": seq, "visible": visible}
+
+
+def validate_pointer(obj: dict[str, Any]) -> dict[str, Any]:
+    f = Fields(obj, "pointer")
+    f.exact("t", "pointer")
+    seq = f.uint("seq", 1, 9007199254740991)
+    f.number("x", 0, 1)
+    f.number("y", 0, 1)
+    for name in ("visible", "left", "middle", "right"):
+        f.boolean(name)
+    return {"seq": seq}
+
+
+def world_close_message(world_id: int) -> dict[str, Any]:
+    return {"t": "world_close", "id": world_id}
+
+
+def validate_world_close(obj: dict[str, Any]) -> dict[str, Any]:
+    f = Fields(obj, "world_close")
+    f.exact("t", "world_close")
+    return {"id": f.uint("id", 1, 4294967295)}
+
+
+def player_message(world_id: int, pos: list[float], rot: list[float], sky_light: float) -> dict[str, Any]:
+    return {
+        "t": "player",
+        "world_id": world_id,
+        "pos": pos,
+        "rot": rot,
+        "sky_light": sky_light,
+    }
+
+
+def validate_player(obj: dict[str, Any]) -> dict[str, Any]:
+    f = Fields(obj, "player")
+    f.exact("t", "player")
+    world_id = f.uint("world_id", 1, 4294967295)
+    for value in f.array("pos", length=3):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise bad("player.pos entry is not a number")
+        if not math.isfinite(float(value)) or abs(float(value)) > 30000000:
+            raise bad("player.pos entry is outside the position range")
+    rot = f.array("rot", length=2)
+    for index, value in enumerate(rot):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise bad("player.rot entry is not a number")
+        bound = 180 if index == 0 else 90
+        if not math.isfinite(float(value)) or abs(float(value)) > bound:
+            raise bad("player.rot entry is outside the range")
+    f.number("sky_light", 0, 1)
+    return {"world_id": world_id}
+
+
+def section_unload_message(world_id: int, sections: list[list[int]]) -> dict[str, Any]:
+    return {"t": "section_unload", "world_id": world_id, "sections": sections}
+
+
+def validate_section_unload(obj: dict[str, Any]) -> dict[str, Any]:
+    f = Fields(obj, "section_unload")
+    f.exact("t", "section_unload")
+    world_id = f.uint("world_id", 1, 4294967295)
+    entries = f.array("sections", max_len=256)
+    seen: set[tuple[int, ...]] = set()
+    for entry in entries:
+        if not isinstance(entry, list) or len(entry) != 3:
+            raise bad("section_unload entry is not three coordinates")
+        for value in entry:
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise bad("section_unload coordinate is not an integer")
+            if not -2147483648 <= value <= 2147483647:
+                raise bad("section_unload coordinate is outside int32")
+        key = tuple(entry)
+        if key in seen:
+            raise bad("section_unload has a duplicate entry")
+        seen.add(key)
+    return {"world_id": world_id, "count": len(entries)}
+
+
+def block_def_message(
+    block_id: int,
+    name: str,
+    solid: bool = True,
+    shape: str = "cube",
+    boxes: list[list[float]] | None = None,
+) -> dict[str, Any]:
+    obj: dict[str, Any] = {
+        "t": "block_def",
+        "id": block_id,
+        "name": name,
+        "solid": solid,
+        "shape": shape,
+    }
+    if boxes is not None:
+        obj["boxes"] = boxes
+    return obj
+
+
+def validate_block_def(obj: dict[str, Any]) -> dict[str, Any]:
+    f = Fields(obj, "block_def")
+    f.exact("t", "block_def")
+    block_id = f.uint("id", 1, 4294967295)
+    f.string("name", min_len=1, max_len=128)
+    f.boolean("solid")
+    shape = f.choice("shape", ("empty", "cube", "slab", "stairs", "fence", "custom"))
+    boxes = f.array("boxes", max_len=16) if "boxes" in obj else None
+    if boxes is None:
+        if shape == "custom":
+            raise bad("block_def.custom requires boxes")
+    else:
+        for box in boxes:
+            if not isinstance(box, list) or len(box) != 6:
+                raise bad("block_def box is not six numbers")
+            for value in box:
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise bad("block_def box value is not a number")
+                if not math.isfinite(float(value)) or not 0 <= float(value) <= 1:
+                    raise bad("block_def box value is outside 0..1")
+            if any(box[i] > box[i + 3] for i in range(3)):
+                raise bad("block_def box has min greater than max")
+    return {"id": block_id, "shape": shape}
+
+
+class SectionInfo:
+    __slots__ = ("world_id", "sx", "sy", "sz", "kind", "block_id", "palette")
+
+    def __init__(
+        self,
+        world_id: int,
+        sx: int,
+        sy: int,
+        sz: int,
+        kind: int,
+        block_id: int | None,
+        palette: tuple[int, ...],
+    ) -> None:
+        self.world_id = world_id
+        self.sx = sx
+        self.sy = sy
+        self.sz = sz
+        self.kind = kind
+        self.block_id = block_id
+        self.palette = palette
+
+
+def parse_section(data: bytes | memoryview) -> SectionInfo:
+    """Check one kind 2 section payload without a world context."""
+    if len(data) < 20:
+        raise bad("section is shorter than its header")
+    world_id, sx, sy, sz, kind, flags, reserved = struct.unpack_from("<IiiiBBH", data, 0)
+    if world_id == 0:
+        raise bad("section world id is zero")
+    if flags != 0:
+        raise bad(f"section flags {flags} are not zero")
+    if reserved != 0:
+        raise bad(f"section reserved field {reserved} is not zero")
+    if kind == 0:
+        if len(data) != 20:
+            raise bad(f"empty section is {len(data)} bytes, expected 20")
+        return SectionInfo(world_id, sx, sy, sz, kind, None, ())
+    if kind == 1:
+        if len(data) != 24:
+            raise bad(f"uniform section is {len(data)} bytes, expected 24")
+        (block_id,) = struct.unpack_from("<I", data, 20)
+        return SectionInfo(world_id, sx, sy, sz, kind, block_id, (block_id,))
+    if kind == 2:
+        palette_count, palette_reserved = struct.unpack_from("<HH", data, 20)
+        if not 1 <= palette_count <= 256:
+            raise bad(f"palette count {palette_count} is outside 1..256")
+        if palette_reserved != 0:
+            raise bad("palette reserved field is not zero")
+        expected = 24 + 4 * palette_count + 8192
+        if len(data) != expected:
+            raise bad(f"palette section is {len(data)} bytes, expected {expected}")
+        palette = struct.unpack_from(f"<{palette_count}I", data, 24)
+        if len(set(palette)) != len(palette):
+            raise bad("palette has duplicate block ids")
+        if sum(1 for entry in palette if entry == 0) > 1:
+            raise bad("palette holds air more than once")
+        cells = struct.unpack_from("<4096H", data, 24 + 4 * palette_count)
+        if any(cell >= palette_count for cell in cells):
+            raise bad("palette cell index is out of range")
+        return SectionInfo(world_id, sx, sy, sz, kind, None, palette)
+    raise bad(f"unknown section kind {kind}")
+
+
+def check_section_context(
+    info: SectionInfo,
+    world_id: int,
+    min_y: int,
+    max_y: int,
+    known_block_ids: set[int],
+) -> None:
+    if info.world_id != world_id:
+        raise bad(f"section world id {info.world_id} is not the open world {world_id}")
+    low = floor_div(min_y, 16)
+    high = floor_div(max_y, 16)
+    if not low <= info.sy <= high:
+        raise bad(f"section sy {info.sy} is outside {low}..{high}")
+    for block_id in info.palette:
+        if block_id != 0 and block_id not in known_block_ids:
+            raise bad(f"section uses unknown block id {block_id}")
+
+
+def pointer_message(seq: int, x: float, y: float, visible: bool) -> dict[str, Any]:
+    return {
+        "t": "pointer",
+        "seq": seq,
+        "x": x,
+        "y": y,
+        "visible": visible,
+        "left": False,
+        "middle": False,
+        "right": False,
+    }
+
+
+def build_section(
+    world_id: int,
+    sx: int,
+    sy: int,
+    sz: int,
+    kind: int,
+    block_id: int = 0,
+    palette: tuple[int, ...] = (),
+    cells: tuple[int, ...] = (),
+) -> bytes:
+    header = struct.pack("<IiiiBBH", world_id, sx, sy, sz, kind, 0, 0)
+    if kind == 0:
+        return header
+    if kind == 1:
+        return header + struct.pack("<I", block_id)
+    if kind == 2:
+        if not 1 <= len(palette) <= 256:
+            raise bad("palette size outside 1..256")
+        if len(cells) != 4096:
+            raise bad("palette section needs 4096 cells")
+        if any(cell >= len(palette) for cell in cells):
+            raise bad("cell index outside the palette")
+        return (
+            header
+            + struct.pack("<HH", len(palette), 0)
+            + struct.pack(f"<{len(palette)}I", *palette)
+            + struct.pack("<4096H", *cells)
+        )
+    raise bad(f"unknown section kind {kind}")
+
+
+_VALIDATORS = {
+    "ready_ack": None,
+    "ping": validate_ping,
+    "pong": validate_pong,
+    "error": validate_error,
+    "bye": validate_bye,
+    "input": validate_input,
+    "input_reset": validate_input_reset,
+    "pointer": validate_pointer,
+    "focus": validate_focus,
+    "state": validate_state,
+    "hud": validate_hud,
+    "world": validate_world,
+    "world_close": validate_world_close,
+    "player": validate_player,
+    "section_unload": validate_section_unload,
+    "block_def": validate_block_def,
+    "switch": validate_switch,
+    "switch_ack": validate_switch_ack,
+}
+
+
+def validate_message_shape(obj: dict[str, Any]) -> str:
+    """Validate one message that needs no handshake context.
+
+    ``hello`` and ``welcome`` are excluded because they depend on the token,
+    session, transport and version range of the connection.
+    """
+    kind = type_of(obj)
+    if kind == "hello":
+        validate_hello_shape(obj)
+        return kind
+    if kind == "welcome":
+        validate_welcome_shape(obj)
+        return kind
+    if kind == "ready":
+        validate_ready_shape(obj)
+        return kind
+    if kind == "ready_ack":
+        session = obj.get("session")
+        if not is_hex32(session):
+            raise bad("ready_ack.session is not 32 lowercase hex characters")
+        return kind
+    validator = _VALIDATORS.get(kind)
+    if validator is not None:
+        validator(obj)
+    return kind
+
+
+def validate_rendezvous(obj: dict[str, Any]) -> dict[str, Any]:
+    f = Fields(obj, "rendezvous")
+    f.exact("magic", "UKMC")
+    f.exact("version", 1)
+    protocol_min = f.uint("protocol_min", 1, 65535)
+    protocol_max = f.uint("protocol_max", protocol_min, 65535)
+    session = f.hex32("session")
+    port = f.uint("port", 1, 65535)
+    token = f.hex32("token")
+    pid = f.uint("pid", 1, 4294967295)
+    return {
+        "protocol_min": protocol_min,
+        "protocol_max": protocol_max,
+        "session": session,
+        "port": port,
+        "token": token,
+        "pid": pid,
+    }
+
 
 
 # ---------------------------------------------------------------------------
@@ -961,9 +1356,7 @@ def build_segment_header(session: str, slot_stride: int) -> bytes:
     return header
 
 
-def validate_segment_header(
-    data: bytes | memoryview, session: str, slot_stride: int
-) -> dict[str, Any]:
+def parse_segment_header(data: bytes | memoryview) -> dict[str, Any]:
     if len(data) < SEGMENT_HEADER_SIZE:
         raise MessageError("frame_invalid", "segment is shorter than its header")
     (
@@ -979,7 +1372,6 @@ def validate_segment_header(
         session_id,
         reserved,
     ) = struct.unpack_from("<8sHHIIIIIQ16sQ", data, 0)
-    expected_size = segment_size(slot_stride)
     checks = [
         (magic == SEGMENT_MAGIC, f"segment magic {magic!r}"),
         (version == SEGMENT_VERSION, f"segment version {version}"),
@@ -988,17 +1380,41 @@ def validate_segment_header(
         (layout_version == LAYOUT_VERSION, f"layout version {layout_version}"),
         (slot_count == SLOT_COUNT, f"slot count {slot_count}"),
         (slot_header_size == SLOT_HEADER_SIZE, f"slot header size {slot_header_size}"),
-        (stride == slot_stride, f"slot stride {stride}"),
-        (size == expected_size, f"segment size {size}"),
-        (session_id == bytes.fromhex(session), "segment session id"),
         (reserved == 0, f"segment reserved {reserved}"),
     ]
     for ok, what in checks:
         if not ok:
             raise MessageError("frame_invalid", f"bad {what}")
+    if not MIN_SLOT_STRIDE <= stride <= MAX_SLOT_STRIDE:
+        raise MessageError("frame_invalid", f"slot stride {stride} is outside the range")
+    if stride % 64:
+        raise MessageError("frame_invalid", f"slot stride {stride} is not a multiple of 64")
+    if size != segment_size(stride):
+        raise MessageError("frame_invalid", f"segment size {size} is not 128 + 3 * slot stride")
+    return {
+        "slot_stride": stride,
+        "segment_size": size,
+        "session": session_id.hex(),
+    }
+
+
+def validate_segment_prefix(
+    data: bytes | memoryview, session: str, slot_stride: int
+) -> dict[str, Any]:
+    info = parse_segment_header(data)
+    if info["session"] != session:
+        raise MessageError("frame_invalid", "segment session id does not match")
+    if info["slot_stride"] != slot_stride:
+        raise MessageError("frame_invalid", "segment slot stride does not match")
+    if info["segment_size"] != segment_size(slot_stride):
+        raise MessageError("frame_invalid", "segment size does not match 128 + 3 * slot_stride")
+    if len(data) < MAILBOX_RESERVED_END:
+        raise MessageError("frame_invalid", "segment prefix is shorter than 128 bytes")
     if any(data[68:MAILBOX_RESERVED_END]):
         raise MessageError("frame_invalid", "segment reserved bytes 68..127 are not zero")
-    return {"size": size, "slot_stride": stride}
+    (word,) = struct.unpack_from("<I", data, MAILBOX_OFFSET)
+    decode_mailbox(word)
+    return info
 
 
 def mailbox_word(front: int, back: int, new: int) -> int:
@@ -1024,47 +1440,101 @@ def decode_mailbox(word: int) -> tuple[int, int, int]:
 # Frame slot
 
 
-def frame_pattern(width: int, height: int, frame_id: int) -> bytes:
-    """Deterministic RGBA8 scene plane so both peers can verify the pixels."""
-    out = bytearray(width * height * 4)
+def plane_bpp(purpose: int) -> int:
+    return 1 if purpose == PURPOSE_STAIN else 4
+
+
+def plane_format(purpose: int) -> int:
+    return FORMAT_R8 if purpose == PURPOSE_STAIN else FORMAT_RGBA8
+
+
+def plane_pattern(width: int, height: int, purpose: int, frame_id: int) -> bytes:
+    """Deterministic plane bytes so both peers can verify what crossed the link."""
+    bpp = plane_bpp(purpose)
+    stride = align4(width * bpp)
+    out = bytearray(stride * height)
     index = 0
     for y in range(height):
         for x in range(width):
-            out[index] = (x * 7 + frame_id * 13) & 0xFF
-            out[index + 1] = (y * 11 + frame_id * 3) & 0xFF
-            out[index + 2] = ((x + y) * 5 + frame_id) & 0xFF
-            out[index + 3] = 255
-            index += 4
+            if purpose == PURPOSE_STAIN:
+                out[index] = (x * 3 + y * 5 + frame_id) & 0xFF
+                index += 1
+            else:
+                out[index] = (x * 7 + frame_id * 13) & 0xFF
+                out[index + 1] = (y * 11 + frame_id * 3) & 0xFF
+                out[index + 2] = ((x + y) * 5 + frame_id) & 0xFF
+                out[index + 3] = 255
+                index += 4
+        index += stride - width * bpp
     return bytes(out)
 
 
-def build_color_slot(frame_id: int, width: int, height: int, slot_stride: int) -> bytes:
-    stride = align4(width * 4)
-    length = stride * height
-    if FRAME_HEADER_SIZE + length > slot_stride:
-        raise MessageError("frame_invalid", "color plane does not fit the slot stride")
+def frame_pattern(width: int, height: int, frame_id: int) -> bytes:
+    """The scene color plane, the one the mod uploads."""
+    return plane_pattern(width, height, PURPOSE_COLOR, frame_id)
+
+
+def build_slot(
+    frame_id: int,
+    width: int,
+    height: int,
+    slot_stride: int,
+    purposes: tuple[int, ...] = (PURPOSE_COLOR,),
+    origin: int = ORIGIN_TOP_LEFT,
+    premultiplied: bool = False,
+) -> bytes:
+    if not 1 <= len(purposes) <= MAX_PLANE_COUNT:
+        raise MessageError("frame_invalid", "plane count outside 1..3")
+    if len(set(purposes)) != len(purposes) or PURPOSE_COLOR not in purposes:
+        raise MessageError("frame_invalid", "plane purposes must be unique and include color")
     header = struct.pack(
-        "<8sHHBBHQQ", FRAME_MAGIC, FRAME_VERSION, FRAME_HEADER_SIZE, 1, 0, 0, frame_id, 0
-    )
-    plane = struct.pack(
-        "<IIIIIBBBBII",
+        "<8sHHBBHQQ",
+        FRAME_MAGIC,
+        FRAME_VERSION,
         FRAME_HEADER_SIZE,
-        length,
-        width,
-        height,
-        stride,
-        FORMAT_RGBA8,
-        ORIGIN_TOP_LEFT,
-        COLOR_SPACE_SRGB,
-        PURPOSE_COLOR,
+        len(purposes),
         0,
+        0,
+        frame_id,
         0,
     )
-    header += plane + b"\x00" * 64
+    offset = FRAME_HEADER_SIZE
+    descriptors: list[bytes] = []
+    images: list[tuple[int, bytes]] = []
+    for purpose in purposes:
+        bpp = plane_bpp(purpose)
+        stride = align4(width * bpp)
+        length = stride * height
+        offset = align_up(offset, 4)
+        flags = 1 if purpose == PURPOSE_COLOR and premultiplied else 0
+        descriptors.append(
+            struct.pack(
+                "<IIIIIBBBBII",
+                offset,
+                length,
+                width,
+                height,
+                stride,
+                plane_format(purpose),
+                origin,
+                COLOR_SPACE_SRGB,
+                purpose,
+                flags,
+                0,
+            )
+        )
+        images.append((offset, plane_pattern(width, height, purpose, frame_id)))
+        offset += length
+    header += b"".join(descriptors) + b"\x00" * (32 * (MAX_PLANE_COUNT - len(purposes)))
     if len(header) != FRAME_HEADER_SIZE:  # pragma: no cover - constant check
         raise AssertionError("frame header size drifted")
-    payload = header + frame_pattern(width, height, frame_id)
-    return payload + b"\x00" * (slot_stride - len(payload))
+    if offset > slot_stride:
+        raise MessageError("frame_invalid", "planes do not fit the slot stride")
+    image = bytearray(slot_stride)
+    image[:FRAME_HEADER_SIZE] = header
+    for start, pixels in images:
+        image[start : start + len(pixels)] = pixels
+    return bytes(image)
 
 
 class FrameInfo:
