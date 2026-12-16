@@ -17,6 +17,7 @@ The project is in its early phase. The shared protocol types exist under `protoc
 - **Size each issue to one session.** Combine fragments that cover the same overall thing, and split anything bigger into a parent issue with sub-issues until every leaf fits one agent session. A session that outgrows its issue splits the rest instead of pushing on. See [docs/todo.md](docs/todo.md#issue-size).
 - **Ask about design with lettered options.** For a decision that is costly to reverse, write "For the maintainer: (a) ... (b) ..." and record the answer in the document or commit.
 - **Every fix needs a test that fails without it.** When code exists, add or extend a test first where practical.
+- **Type Python strictly.** Every Python function in the repository carries annotations for its parameters and return value. `tests/test_fake_peers.py` audits the harness under `tools/fake_peers/`.
 - **Name what does not work.** A silent failure or a faked result is a bug. Report what you could not run or verify.
 - **Build it right the first time.** When a choice is expensive to reverse (an API shape, a protocol field, a logging or threading model), take the correct design now even if it is more work, and check it with a probe or a test before more code depends on it. A shortcut that must be rebuilt later costs more than the first correct version.
 - **Log through levels, not prints.** Mod code uses the `log` crate macros with the mod's own target, never `println!` or `eprintln!`. `error!` and `warn!` are for failures and degraded fallbacks, `info!` for lifecycle changes, `debug!` for per-event detail and `trace!` for per-frame internals. Nothing above `trace!` in a per-frame or per-tick path, and a repeating line is logged once or rate-limited. Horizon caps the level at `info!` today, so write `debug!` and `trace!` as if they will run.
@@ -30,6 +31,7 @@ The project is in its early phase. The shared protocol types exist under `protoc
 | Architecture and decisions log | `docs/design.md` |
 | Wire protocol contract | `docs/protocol.md` |
 | Shared protocol types and fixtures | `protocol/` (`README.md`, `fixtures/`, `rust/`, `csharp/`) |
+| Fake peer link and frame tests | `tools/fake_peers/` (`README.md`, `wire.py`, `runtime.py`, `fake_horizon.py`, `fake_ultrakill.py`, `link_tests.py`, `run_link_tests.py`) |
 | Horizon platform notes | `docs/horizon.md` |
 | UKPassthrough reference notes | `docs/upstream.md` |
 | Linux plan and local Proton setup | `docs/linux.md` |
@@ -64,6 +66,12 @@ When code lands, add its build, test and lint commands here. Protocol changes ru
 ```sh
 cd protocol/rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 dotnet run --project protocol/csharp/UKMC.Protocol.Tests
+```
+
+The fake-peer link and frame scenarios need neither game nor toolchain:
+
+```sh
+python3 tools/fake_peers/run_link_tests.py
 ```
 
 The native runtime probe builds against the pinned Horizon SDK; its check and run are recorded in [docs/testing.md](docs/testing.md#test-levels) and [docs/horizon.md](docs/horizon.md#processes-and-sockets).
