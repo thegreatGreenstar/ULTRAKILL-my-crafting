@@ -323,6 +323,33 @@ namespace UKMC.Protocol
             return result;
         }
 
+        internal static double[] F64Array(JsonObject obj, string path, string name, int length)
+        {
+            JsonValue value = Required(obj, path, name);
+            var array = value as JsonArray;
+            if (array == null)
+            {
+                throw ProtocolException.BadMessage(path + ": expected an array");
+            }
+            if (array.Count != length)
+            {
+                throw ProtocolException.BadMessage(
+                    path + ": expected an array of length " + length);
+            }
+            var result = new double[length];
+            for (int index = 0; index < length; index++)
+            {
+                var number = array[index] as JsonNumber;
+                if (number == null)
+                {
+                    throw ProtocolException.BadMessage(
+                        path + "[" + index + "]: expected a number");
+                }
+                result[index] = number.DoubleValue;
+            }
+            return result;
+        }
+
         internal static List<T> EnumArray<T>(
             JsonObject obj, string path, string name, Func<string, T?> parse)
             where T : struct

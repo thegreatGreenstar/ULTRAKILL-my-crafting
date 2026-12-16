@@ -70,6 +70,7 @@ namespace UKMC.Protocol.Tests
                 case "record": RunRecord(testCase); break;
                 case "section": RunSection(testCase); break;
                 case "segment_header": RunSegmentHeader(testCase); break;
+                case "segment_prefix": RunSegmentPrefix(testCase); break;
                 case "mailbox": RunMailbox(testCase); break;
                 case "slot": RunSlot(testCase); break;
                 case "rendezvous": RunRendezvous(testCase); break;
@@ -136,9 +137,21 @@ namespace UKMC.Protocol.Tests
             uint? slotStride = testCase.ContainsKey("slot_stride")
                 ? (uint)Number(testCase.Get("slot_stride"))
                 : (uint?)null;
+            string transport = testCase.ContainsKey("transport")
+                ? Text(testCase.Get("transport"))
+                : null;
+            var context = new RecordContext
+            {
+                Transport = transport == "tcp"
+                    ? Transport.Tcp
+                    : transport == "shm"
+                        ? Transport.Shm
+                        : (Transport?)null,
+                SlotStride = slotStride,
+            };
             try
             {
-                Record record = Record.Decode(payload, slotStride);
+                Record record = Record.Decode(payload, context);
                 if (!Valid(testCase))
                 {
                     Fail(name, ExpectedError(testCase), "accepted");
@@ -223,6 +236,56 @@ namespace UKMC.Protocol.Tests
                 {
                     Fail(name, "encode equals the payload",
                         Hex.EncodeHex(header.Encode()));
+                }
+            }
+            catch (ProtocolException error)
+            {
+                if (Valid(testCase))
+                {
+                    Fail(name, "accepted", error.Code.ToWireName() + ": " + error.Detail);
+                }
+                else
+                {
+                    CheckError(error, testCase);
+                }
+            }
+        }
+
+        // ---- segment_prefix ------------------------------------------------
+
+        private static void RunSegmentPrefix(JsonObject testCase)
+        {
+            string name = Name(testCase);
+            byte[] payload = Payload(testCase);
+            var expected = new SegmentExpectations
+            {
+                Session = Text(testCase.Get("session")),
+                SlotStride = (uint)Number(testCase.Get("slot_stride")),
+                SegmentSize = (ulong)Number(testCase.Get("segment_size")),
+            };
+            try
+            {
+                ValidatedSegmentPrefix prefix =
+                    FrameValidation.ValidateSegmentPrefix(payload, expected);
+                if (!Valid(testCase))
+                {
+                    Fail(name, ExpectedError(testCase), "accepted");
+                    return;
+                }
+                var header = new byte[64];
+                Array.Copy(payload, header, header.Length);
+                if (!BytesEqual(prefix.Header.Encode(), header))
+                {
+                    Fail(name, "header equals the payload",
+                        Hex.EncodeHex(prefix.Header.Encode()));
+                }
+                uint word = (uint)(payload[64]
+                    | (payload[65] << 8)
+                    | (payload[66] << 16)
+                    | (payload[67] << 24));
+                if (prefix.Mailbox.Encode() != word)
+                {
+                    Fail(name, "mailbox " + word, "mailbox " + prefix.Mailbox.Encode());
                 }
             }
             catch (ProtocolException error)

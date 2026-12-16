@@ -60,6 +60,12 @@ namespace UKMC.Protocol
         /// <summary>Maximum number of planes in one frame.</summary>
         public const byte MaxPlanes = 3;
 
+        /// <summary>Size of the mailbox word in bytes.</summary>
+        public const int MailboxWordSize = ProtocolConstants.MailboxWordSize;
+
+        /// <summary>Minimum slot stride: `align_up(128 + 4, 64)`, one 1x1 RGBA plane.</summary>
+        public const uint MinSlotStride = ProtocolConstants.MinSlotStride;
+
         /// <summary>Maximum slot stride: `align_up(128 + 4 MiB, 64)`.</summary>
         public const uint MaxSlotStride =
             (SlotHeaderSize + MaxPlaneBytes + 63) / 64 * 64;
@@ -156,13 +162,13 @@ namespace UKMC.Protocol
                     "segment slot header size is " + SlotHeaderSize + ", expected "
                     + FrameConstants.SlotHeaderSize);
             }
-            if (SlotStride < 128
+            if (SlotStride < FrameConstants.MinSlotStride
                 || SlotStride > FrameConstants.MaxSlotStride
                 || SlotStride % 64 != 0)
             {
                 throw ProtocolException.FrameInvalid(
-                    "segment slot stride " + SlotStride + " is outside 128..="
-                    + FrameConstants.MaxSlotStride
+                    "segment slot stride " + SlotStride + " is outside "
+                    + FrameConstants.MinSlotStride + "..=" + FrameConstants.MaxSlotStride
                     + " or not a multiple of 64");
             }
             ulong expectedSize = FrameConstants.Slot0Offset + 3UL * SlotStride;
@@ -504,11 +510,16 @@ namespace UKMC.Protocol
                     "plane " + Width + "x" + Height + " is outside 1..="
                     + FrameConstants.MaxPlaneDimension);
             }
-            if (Width > limits.WidthMax || Height > limits.HeightMax)
+            if (Width != limits.WidthMax || Height != limits.HeightMax)
             {
                 throw ProtocolException.FrameInvalid(
                     "plane " + Width + "x" + Height
-                    + " exceeds negotiated " + limits.WidthMax + "x" + limits.HeightMax);
+                    + " differs from negotiated " + limits.WidthMax + "x" + limits.HeightMax);
+            }
+            if (ColorSpace != ColorSpace.Srgb)
+            {
+                throw ProtocolException.FrameInvalid(
+                    "plane color space must be 0 (sRGB) in version 1");
             }
             bool validPair =
                 (Format == PlaneFormat.Rgba8
@@ -723,18 +734,99 @@ namespace UKMC.Protocol
         }
     }
 
+    /// <summary>Expected identity of a mapped frame segment.</summary>
+    public sealed class SegmentExpectations
+    {
+        /// <summary>Session identifier, 32 lowercase hex characters.</summary>
+        public string Session { get; set; }
+
+        /// <summary>Slot stride negotiated in `welcome`.</summary>
+        public uint SlotStride { get; set; }
+
+        /// <summary>Size of the mapped segment in bytes.</summary>
+        public ulong SegmentSize { get; set; }
+    }
+
+    /// <summary>A segment prefix that passed every check.</summary>
+    public sealed class ValidatedSegmentPrefix
+    {
+        public SegmentHeader Header { get; set; }
+
+        public Mailbox Mailbox { get; set; }
+    }
+
     /// <summary>Validate a complete slot image against the negotiated limits.</summary>
     public static class FrameValidation
     {
+        /// <summary>
+        /// Validate the first 128 bytes of a mapped segment before trusting
+        /// the mailbox: the header, the session identity, the mailbox word and
+        /// the reserved zero bytes at 68 to 127.
+        /// </summary>
+        public static ValidatedSegmentPrefix ValidateSegmentPrefix(
+            byte[] bytes, SegmentExpectations expected)
+        {
+            if (bytes.Length < FrameConstants.Slot0Offset)
+            {
+                throw ProtocolException.FrameInvalid(
+                    "segment prefix is " + bytes.Length + " bytes, expected at least "
+                    + FrameConstants.Slot0Offset);
+            }
+            SegmentHeader header = SegmentHeader.Decode(bytes);
+            if (header.SlotStride != expected.SlotStride)
+            {
+                throw ProtocolException.FrameInvalid(
+                    "segment slot stride " + header.SlotStride
+                    + " does not match welcome " + expected.SlotStride);
+            }
+            if (header.SegmentSize != expected.SegmentSize)
+            {
+                throw ProtocolException.FrameInvalid(
+                    "segment size " + header.SegmentSize
+                    + " does not match mapped size " + expected.SegmentSize);
+            }
+            byte[] session;
+            try
+            {
+                session = Hex.DecodeHex32(expected.Session);
+            }
+            catch (ProtocolException error)
+            {
+                throw ProtocolException.FrameInvalid("session id: " + error.Detail);
+            }
+            if (!Binary.Equal(header.SessionId, session))
+            {
+                throw ProtocolException.FrameInvalid(
+                    "segment session id does not match the rendezvous session");
+            }
+            Mailbox mailbox = Mailbox.Decode(
+                Binary.U32At(bytes, FrameConstants.MailboxOffset));
+            for (int index = FrameConstants.MailboxOffset + FrameConstants.MailboxWordSize;
+                 index < FrameConstants.Slot0Offset;
+                 index++)
+            {
+                if (bytes[index] != 0)
+                {
+                    throw ProtocolException.FrameInvalid(
+                        "segment bytes 68 to 127 are nonzero");
+                }
+            }
+            return new ValidatedSegmentPrefix
+            {
+                Header = header,
+                Mailbox = mailbox,
+            };
+        }
+
         public static ValidatedFrame ValidateSlot(byte[] slot, FrameLimits limits)
         {
-            if (limits.SlotStride < 128
+            if (limits.SlotStride < FrameConstants.MinSlotStride
                 || limits.SlotStride > FrameConstants.MaxSlotStride
                 || limits.SlotStride % 64 != 0)
             {
                 throw ProtocolException.FrameInvalid(
-                    "slot stride " + limits.SlotStride + " is outside 128..="
-                    + FrameConstants.MaxSlotStride
+                    "slot stride " + limits.SlotStride + " is outside "
+                    + FrameConstants.MinSlotStride + "..=" + FrameConstants.MaxSlotStride
                     + " or not a multiple of 64");
             }
             if (slot.Length < limits.SlotStride)

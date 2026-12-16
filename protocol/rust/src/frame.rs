@@ -35,6 +35,10 @@ pub const MAX_PLANE_BYTES: u32 = 4_194_304;
 pub const MAX_PLANE_DIMENSION: u32 = 1024;
 /// Maximum number of planes in one frame.
 pub const MAX_PLANES: u8 = 3;
+/// Minimum slot stride: `align_up(128 + 4, 64)`, one 1x1 RGBA plane.
+pub const MIN_SLOT_STRIDE: u32 = 192;
+/// Size of the mailbox word in bytes.
+pub const MAILBOX_WORD_SIZE: usize = 4;
 /// Maximum slot stride: `align_up(128 + 4 MiB, 64)`.
 pub const MAX_SLOT_STRIDE: u32 = (SLOT_HEADER_SIZE + MAX_PLANE_BYTES).div_ceil(64) * 64;
 /// Maximum segment size: `128 + 3 * MAX_SLOT_STRIDE`.
@@ -169,11 +173,11 @@ impl SegmentHeader {
                 self.slot_header_size
             ));
         }
-        if !(128..=MAX_SLOT_STRIDE).contains(&self.slot_stride)
+        if !(MIN_SLOT_STRIDE..=MAX_SLOT_STRIDE).contains(&self.slot_stride)
             || !self.slot_stride.is_multiple_of(64)
         {
             return fail(format!(
-                "segment slot stride {} is outside 128..={MAX_SLOT_STRIDE} or not a multiple of 64",
+                "segment slot stride {} is outside {MIN_SLOT_STRIDE}..={MAX_SLOT_STRIDE} or not a multiple of 64",
                 self.slot_stride
             ));
         }
@@ -206,6 +210,59 @@ impl SegmentHeader {
         put_u64(&mut bytes, 56, self.reserved);
         Ok(bytes)
     }
+}
+
+/// Expected identity of a mapped frame segment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SegmentExpectations<'a> {
+    pub session: &'a str,
+    pub slot_stride: u32,
+    pub segment_size: u64,
+}
+
+/// Validate the first 128 bytes of a mapped segment before trusting the
+/// mailbox: the header, the session identity, the mailbox word and the
+/// reserved zero bytes at 68 to 127.
+pub fn validate_segment_prefix(
+    bytes: &[u8],
+    expected: &SegmentExpectations<'_>,
+) -> Result<(SegmentHeader, Mailbox)> {
+    if bytes.len() < SLOT_0_OFFSET {
+        return Err(ProtocolError::frame_invalid(format!(
+            "segment prefix is {} bytes, expected at least {SLOT_0_OFFSET}",
+            bytes.len()
+        )));
+    }
+    let header = SegmentHeader::decode(&bytes[..SEGMENT_HEADER_SIZE])?;
+    if header.slot_stride != expected.slot_stride {
+        return Err(ProtocolError::frame_invalid(format!(
+            "segment slot stride {} does not match welcome {}",
+            header.slot_stride, expected.slot_stride
+        )));
+    }
+    if header.segment_size != expected.segment_size {
+        return Err(ProtocolError::frame_invalid(format!(
+            "segment size {} does not match mapped size {}",
+            header.segment_size, expected.segment_size
+        )));
+    }
+    let session = crate::hex::decode_hex32(expected.session)
+        .map_err(|error| ProtocolError::frame_invalid(format!("session id: {}", error.detail())))?;
+    if header.session_id != session {
+        return Err(ProtocolError::frame_invalid(
+            "segment session id does not match the rendezvous session",
+        ));
+    }
+    let mailbox = Mailbox::decode(u32_at(bytes, MAILBOX_OFFSET))?;
+    if bytes[MAILBOX_OFFSET + MAILBOX_WORD_SIZE..SLOT_0_OFFSET]
+        .iter()
+        .any(|byte| *byte != 0)
+    {
+        return Err(ProtocolError::frame_invalid(
+            "segment bytes 68 to 127 are nonzero",
+        ));
+    }
+    Ok((header, mailbox))
 }
 
 /// The 32-bit mailbox word that hands a slot from producer to consumer.
@@ -453,11 +510,15 @@ impl PlaneDescriptor {
                 self.width, self.height
             ));
         }
-        if self.width > u32::from(limits.width_max) || self.height > u32::from(limits.height_max) {
+        if self.width != u32::from(limits.width_max) || self.height != u32::from(limits.height_max)
+        {
             return fail(format!(
-                "plane {}x{} exceeds negotiated {}x{}",
+                "plane {}x{} differs from negotiated {}x{}",
                 self.width, self.height, limits.width_max, limits.height_max
             ));
+        }
+        if self.color_space != ColorSpace::Srgb {
+            return fail("plane color space must be 0 (sRGB) in version 1".into());
         }
         match (self.format, self.purpose) {
             (PlaneFormat::Rgba8, PlanePurpose::SceneColor | PlanePurpose::OilLayer) => {}
@@ -644,11 +705,11 @@ impl ValidatedFrame {
 
 /// Validate a complete slot image against the negotiated limits.
 pub fn validate_slot(slot: &[u8], limits: &FrameLimits) -> Result<ValidatedFrame> {
-    if !(128..=MAX_SLOT_STRIDE).contains(&limits.slot_stride)
+    if !(MIN_SLOT_STRIDE..=MAX_SLOT_STRIDE).contains(&limits.slot_stride)
         || !limits.slot_stride.is_multiple_of(64)
     {
         return Err(ProtocolError::frame_invalid(format!(
-            "slot stride {} is outside 128..={MAX_SLOT_STRIDE} or not a multiple of 64",
+            "slot stride {} is outside {MIN_SLOT_STRIDE}..={MAX_SLOT_STRIDE} or not a multiple of 64",
             limits.slot_stride
         )));
     }
@@ -723,8 +784,8 @@ mod tests {
 
     fn limits() -> FrameLimits {
         FrameLimits {
-            width_max: 64,
-            height_max: 64,
+            width_max: 2,
+            height_max: 2,
             max_planes: 3,
             slot_stride: 1024,
         }
@@ -880,5 +941,74 @@ mod tests {
         slot[64] = 1;
         let error = validate_slot(&slot, &limits()).unwrap_err();
         assert_eq!(error.code(), ErrorCode::FrameInvalid);
+    }
+
+    #[test]
+    fn rejects_linear_color_space() {
+        let mut plane = color_plane();
+        plane.color_space = ColorSpace::Linear;
+        let error = validate_slot(&slot_with(&header(&[plane])), &limits()).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::FrameInvalid);
+    }
+
+    #[test]
+    fn rejects_plane_size_that_differs_from_negotiated() {
+        let mut plane = color_plane();
+        plane.width = 1;
+        plane.stride = 4;
+        plane.byte_length = 4;
+        let error = validate_slot(&slot_with(&header(&[plane])), &limits()).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::FrameInvalid);
+    }
+
+    #[test]
+    fn segment_prefix_checks_identity_and_zero_bytes() {
+        let stride = 1024u32;
+        let session = "0123456789abcdef0123456789abcdef";
+        let header = SegmentHeader {
+            version: 1,
+            header_size: 64,
+            endian_marker: ENDIAN_MARKER,
+            layout_version: 1,
+            slot_count: 3,
+            slot_header_size: 128,
+            slot_stride: stride,
+            segment_size: 128 + 3 * u64::from(stride),
+            session_id: crate::hex::decode_hex32(session).unwrap(),
+            reserved: 0,
+        };
+        let expected = SegmentExpectations {
+            session,
+            slot_stride: stride,
+            segment_size: 128 + 3 * u64::from(stride),
+        };
+        let mut prefix = vec![0u8; SLOT_0_OFFSET];
+        prefix[..SEGMENT_HEADER_SIZE].copy_from_slice(&header.encode().unwrap());
+        let (decoded, mailbox) = validate_segment_prefix(&prefix, &expected).unwrap();
+        assert_eq!(decoded, header);
+        assert_eq!(mailbox, Mailbox::INITIAL);
+
+        let mut bad = prefix.clone();
+        bad[100] = 1;
+        assert_eq!(
+            validate_segment_prefix(&bad, &expected).unwrap_err().code(),
+            ErrorCode::FrameInvalid
+        );
+
+        let mut bad = prefix.clone();
+        bad[MAILBOX_OFFSET] = 1 << 5;
+        assert_eq!(
+            validate_segment_prefix(&bad, &expected).unwrap_err().code(),
+            ErrorCode::FrameInvalid
+        );
+
+        let other = SegmentExpectations {
+            session: "ffffffffffffffffffffffffffffffff",
+            ..expected
+        };
+        assert_eq!(
+            validate_segment_prefix(&prefix, &other).unwrap_err().code(),
+            ErrorCode::FrameInvalid
+        );
     }
 }

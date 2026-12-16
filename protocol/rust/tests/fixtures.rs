@@ -8,7 +8,11 @@ use std::fs;
 use std::path::PathBuf;
 
 use serde_json::{Number, Value};
-use ukmc_protocol::frame::{FrameLimits, validate_slot};
+use ukmc_protocol::frame::{
+    FrameLimits, Mailbox, SegmentExpectations, validate_segment_prefix, validate_slot,
+};
+use ukmc_protocol::message::Transport;
+use ukmc_protocol::record::RecordContext;
 use ukmc_protocol::{
     Message, Rendezvous, Section, VersionRange, decode_message, decode_record, encode_message,
 };
@@ -156,7 +160,18 @@ fn run_record(case: &Value) {
     let slot_stride = case
         .get("slot_stride")
         .map(|value| value.as_u64().unwrap() as u32);
-    match decode_record(&bytes, slot_stride) {
+    let context = RecordContext {
+        transport: case
+            .get("transport")
+            .and_then(Value::as_str)
+            .map(|transport| match transport {
+                "tcp" => Transport::Tcp,
+                "shm" => Transport::Shm,
+                other => panic!("{}: unknown transport {other}", name(case)),
+            }),
+        slot_stride,
+    };
+    match decode_record(&bytes, context) {
         Ok(record) => {
             assert!(valid(case), "{}: unexpectedly accepted", name(case));
             if let Some(expect) = case.get("expect") {
@@ -208,6 +223,31 @@ fn run_segment_header(case: &Value) {
         Ok(header) => {
             assert!(valid(case), "{}: unexpectedly accepted", name(case));
             assert_eq!(header.encode().unwrap().as_slice(), bytes.as_slice());
+        }
+        Err(error) => {
+            assert!(
+                !valid(case),
+                "{}: unexpectedly rejected: {error}",
+                name(case)
+            );
+            assert_error(&error, case);
+        }
+    }
+}
+
+fn run_segment_prefix(case: &Value) {
+    let bytes = payload(case);
+    let expected = SegmentExpectations {
+        session: case["session"].as_str().unwrap(),
+        slot_stride: case["slot_stride"].as_u64().unwrap() as u32,
+        segment_size: case["segment_size"].as_u64().unwrap(),
+    };
+    match validate_segment_prefix(&bytes, &expected) {
+        Ok((header, mailbox)) => {
+            assert!(valid(case), "{}: unexpectedly accepted", name(case));
+            assert_eq!(header.encode().unwrap().as_slice(), &bytes[..64]);
+            let word = u32::from_le_bytes(bytes[64..68].try_into().unwrap());
+            assert_eq!(mailbox, Mailbox::decode(word).unwrap());
         }
         Err(error) => {
             assert!(
@@ -385,6 +425,7 @@ fn segment_and_mailbox_fixtures() {
     for case in load("segment.json") {
         match case["type"].as_str().unwrap() {
             "segment_header" => run_segment_header(&case),
+            "segment_prefix" => run_segment_prefix(&case),
             "mailbox" => run_mailbox(&case),
             other => panic!("unknown fixture type {other}"),
         }

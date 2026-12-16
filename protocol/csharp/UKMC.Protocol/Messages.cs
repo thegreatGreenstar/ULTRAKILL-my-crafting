@@ -97,11 +97,13 @@ namespace UKMC.Protocol
                 throw ProtocolException.BadMessage(
                     "welcome.frame.slot_header_size: expected 128, got " + SlotHeaderSize);
             }
-            if (SlotStride < 128 || SlotStride > FrameConstants.MaxSlotStride)
+            if (SlotStride < FrameConstants.MinSlotStride
+                || SlotStride > FrameConstants.MaxSlotStride)
             {
                 throw ProtocolException.BadMessage(
                     "welcome.frame.slot_stride: " + SlotStride
-                    + " outside 128..=" + FrameConstants.MaxSlotStride);
+                    + " outside " + FrameConstants.MinSlotStride
+                    + "..=" + FrameConstants.MaxSlotStride);
             }
             if (SlotStride % 64 != 0)
             {
@@ -626,6 +628,12 @@ namespace UKMC.Protocol
     {
         public ErrorCode Code { get; set; }
 
+        /// <summary>Lowest supported version, required for `unsupported_version`.</summary>
+        public ushort? Min { get; set; }
+
+        /// <summary>Highest supported version, required for `unsupported_version`.</summary>
+        public ushort? Max { get; set; }
+
         public string Message { get; set; }
 
         public override string TypeName
@@ -644,6 +652,14 @@ namespace UKMC.Protocol
                     "error.code: unknown value \"" + code + "\"");
             }
             message.Code = parsed.Value;
+            if (obj.ContainsKey("min"))
+            {
+                message.Min = JsonRead.U16Field(obj, "error.min", "min");
+            }
+            if (obj.ContainsKey("max"))
+            {
+                message.Max = JsonRead.U16Field(obj, "error.max", "max");
+            }
             message.Message = JsonRead.StringField(obj, "error.message", "message", true);
             return message;
         }
@@ -653,6 +669,14 @@ namespace UKMC.Protocol
             var obj = new JsonObject();
             obj.Add("t", new JsonString(TypeName));
             obj.Add("code", new JsonString(Code.ToWireName()));
+            if (Min.HasValue)
+            {
+                obj.Add("min", JsonNumber.From((long)Min.Value));
+            }
+            if (Max.HasValue)
+            {
+                obj.Add("max", JsonNumber.From((long)Max.Value));
+            }
             obj.Add("message", new JsonString(Message));
             return obj;
         }
@@ -660,6 +684,28 @@ namespace UKMC.Protocol
         public override void Validate()
         {
             Check.String("error.message", Message, 0, 256);
+            if (Code == ErrorCode.UnsupportedVersion)
+            {
+                if (!Min.HasValue || !Max.HasValue)
+                {
+                    throw ProtocolException.BadMessage(
+                        "error.min and error.max: required when code is unsupported_version");
+                }
+                if (Min.Value == 0)
+                {
+                    throw ProtocolException.BadMessage("error.min: must be nonzero");
+                }
+                if (Max.Value < Min.Value)
+                {
+                    throw ProtocolException.BadMessage(
+                        "error.max: must be at least error.min");
+                }
+            }
+            else if (Min.HasValue || Max.HasValue)
+            {
+                throw ProtocolException.BadMessage(
+                    "error.min and error.max: only allowed when code is unsupported_version");
+            }
         }
     }
 
@@ -922,7 +968,7 @@ namespace UKMC.Protocol
         public WorldMode Mode { get; set; }
 
         /// <summary>V1 camera position `[x, y, z]` in world blocks.</summary>
-        public float[] Pos { get; set; }
+        public double[] Pos { get; set; }
 
         /// <summary>Camera orientation `[yaw, pitch, roll]` in degrees.</summary>
         public float[] Rot { get; set; }
@@ -930,10 +976,10 @@ namespace UKMC.Protocol
         public float Fov { get; set; }
 
         /// <summary>V1 feet position `[x, y, z]` in world blocks.</summary>
-        public float[] Feet { get; set; }
+        public double[] Feet { get; set; }
 
         /// <summary>V1 velocity `[x, y, z]` in blocks per second.</summary>
-        public float[] Velocity { get; set; }
+        public double[] Velocity { get; set; }
 
         public bool OnGround { get; set; }
 
@@ -954,11 +1000,11 @@ namespace UKMC.Protocol
             message.WorldId = JsonRead.U32Field(obj, "state.world_id", "world_id");
             message.Mode = JsonRead.EnumField<WorldMode>(
                 obj, "state.mode", "mode", WorldModeWire.ParseWire);
-            message.Pos = JsonRead.F32Array(obj, "state.pos", "pos", 3);
+            message.Pos = JsonRead.F64Array(obj, "state.pos", "pos", 3);
             message.Rot = JsonRead.F32Array(obj, "state.rot", "rot", 3);
             message.Fov = JsonRead.F32Field(obj, "state.fov", "fov");
-            message.Feet = JsonRead.F32Array(obj, "state.feet", "feet", 3);
-            message.Velocity = JsonRead.F32Array(obj, "state.velocity", "velocity", 3);
+            message.Feet = JsonRead.F64Array(obj, "state.feet", "feet", 3);
+            message.Velocity = JsonRead.F64Array(obj, "state.velocity", "velocity", 3);
             message.OnGround = JsonRead.BoolField(obj, "state.on_ground", "on_ground");
             return message;
         }
@@ -970,11 +1016,11 @@ namespace UKMC.Protocol
             obj.Add("seq", JsonNumber.From(Seq));
             obj.Add("world_id", JsonNumber.From((long)WorldId));
             obj.Add("mode", new JsonString(Mode.ToWireName()));
-            obj.Add("pos", FloatArray(Pos));
+            obj.Add("pos", DoubleArray(Pos));
             obj.Add("rot", FloatArray(Rot));
             obj.Add("fov", JsonNumber.From(Fov));
-            obj.Add("feet", FloatArray(Feet));
-            obj.Add("velocity", FloatArray(Velocity));
+            obj.Add("feet", DoubleArray(Feet));
+            obj.Add("velocity", DoubleArray(Velocity));
             obj.Add("on_ground", new JsonBool(OnGround));
             return obj;
         }
@@ -983,19 +1029,29 @@ namespace UKMC.Protocol
         {
             Check.Seq("state.seq", Seq);
             Check.NonZero("state.world_id", WorldId);
-            Check.F32s("state.pos", Pos, -30000000f, 30000000f);
-            Check.F32("state.rot[0]", Rot[0], -360000f, 360000f);
-            Check.F32("state.rot[1]", Rot[1], -360000f, 360000f);
-            Check.F32("state.rot[2]", Rot[2], -360f, 360f);
+            Check.F64s("state.pos", Pos, -30000000.0, 30000000.0);
+            Check.F32("state.rot[0]", Rot[0], -180f, 180f);
+            Check.F32("state.rot[1]", Rot[1], -90f, 90f);
+            Check.F32("state.rot[2]", Rot[2], -180f, 180f);
             Check.F32("state.fov", Fov, 1f, 179f);
-            Check.F32s("state.feet", Feet, -30000000f, 30000000f);
-            Check.F32s("state.velocity", Velocity, -10000f, 10000f);
+            Check.F64s("state.feet", Feet, -30000000.0, 30000000.0);
+            Check.F64s("state.velocity", Velocity, -10000.0, 10000.0);
         }
 
         internal static JsonArray FloatArray(float[] values)
         {
             var array = new JsonArray();
             foreach (float value in values)
+            {
+                array.Add(JsonNumber.From(value));
+            }
+            return array;
+        }
+
+        internal static JsonArray DoubleArray(double[] values)
+        {
+            var array = new JsonArray();
+            foreach (double value in values)
             {
                 array.Add(JsonNumber.From(value));
             }
@@ -1250,7 +1306,7 @@ namespace UKMC.Protocol
         public int MaxY { get; set; }
 
         /// <summary>Initial center position `[x, y, z]` in world blocks.</summary>
-        public float[] At { get; set; }
+        public double[] At { get; set; }
 
         public override string TypeName
         {
@@ -1269,7 +1325,7 @@ namespace UKMC.Protocol
             message.Dimension = JsonRead.StringField(obj, "world.dimension", "dimension", true);
             message.MinY = JsonRead.I32Field(obj, "world.min_y", "min_y");
             message.MaxY = JsonRead.I32Field(obj, "world.max_y", "max_y");
-            message.At = JsonRead.F32Array(obj, "world.at", "at", 3);
+            message.At = JsonRead.F64Array(obj, "world.at", "at", 3);
             return message;
         }
 
@@ -1281,7 +1337,7 @@ namespace UKMC.Protocol
             obj.Add("dimension", new JsonString(Dimension));
             obj.Add("min_y", JsonNumber.From((long)MinY));
             obj.Add("max_y", JsonNumber.From((long)MaxY));
-            obj.Add("at", State.FloatArray(At));
+            obj.Add("at", State.DoubleArray(At));
             return obj;
         }
 
@@ -1297,7 +1353,7 @@ namespace UKMC.Protocol
             {
                 throw ProtocolException.BadMessage("world.max_y: outside min_y..=4096");
             }
-            Check.F32s("world.at", At, -30000000f, 30000000f);
+            Check.F64s("world.at", At, -30000000.0, 30000000.0);
         }
     }
 
@@ -1343,7 +1399,7 @@ namespace UKMC.Protocol
         public uint WorldId { get; set; }
 
         /// <summary>Player position `[x, y, z]` in world blocks.</summary>
-        public float[] Pos { get; set; }
+        public double[] Pos { get; set; }
 
         /// <summary>Player orientation `[yaw, pitch]` in degrees.</summary>
         public float[] Rot { get; set; }
@@ -1365,7 +1421,7 @@ namespace UKMC.Protocol
         {
             var message = new Player();
             message.WorldId = JsonRead.U32Field(obj, "player.world_id", "world_id");
-            message.Pos = JsonRead.F32Array(obj, "player.pos", "pos", 3);
+            message.Pos = JsonRead.F64Array(obj, "player.pos", "pos", 3);
             message.Rot = JsonRead.F32Array(obj, "player.rot", "rot", 2);
             message.SkyLight = JsonRead.F32Field(obj, "player.sky_light", "sky_light");
             return message;
@@ -1376,7 +1432,7 @@ namespace UKMC.Protocol
             var obj = new JsonObject();
             obj.Add("t", new JsonString(TypeName));
             obj.Add("world_id", JsonNumber.From((long)WorldId));
-            obj.Add("pos", State.FloatArray(Pos));
+            obj.Add("pos", State.DoubleArray(Pos));
             obj.Add("rot", State.FloatArray(Rot));
             obj.Add("sky_light", JsonNumber.From(SkyLight));
             return obj;
@@ -1385,8 +1441,9 @@ namespace UKMC.Protocol
         public override void Validate()
         {
             Check.NonZero("player.world_id", WorldId);
-            Check.F32s("player.pos", Pos, -30000000f, 30000000f);
-            Check.F32s("player.rot", Rot, -360000f, 360000f);
+            Check.F64s("player.pos", Pos, -30000000.0, 30000000.0);
+            Check.F32("player.rot[0]", Rot[0], -180f, 180f);
+            Check.F32("player.rot[1]", Rot[1], -90f, 90f);
             Check.F32("player.sky_light", SkyLight, 0f, 1f);
         }
     }
@@ -1504,6 +1561,12 @@ namespace UKMC.Protocol
 
         public BlockShape Shape { get; set; }
 
+        /// <summary>
+        /// Collision boxes as `[min_x, min_y, min_z, max_x, max_y, max_z]`
+        /// in unit block coordinates, required when the shape is `custom`.
+        /// </summary>
+        public List<float[]> Boxes { get; set; }
+
         public override string TypeName
         {
             get { return "block_def"; }
@@ -1522,6 +1585,39 @@ namespace UKMC.Protocol
             message.Solid = JsonRead.BoolField(obj, "block_def.solid", "solid");
             message.Shape = JsonRead.EnumField<BlockShape>(
                 obj, "block_def.shape", "shape", BlockShapeWire.ParseWire);
+            JsonValue boxesValue;
+            if (obj.TryGet("boxes", out boxesValue))
+            {
+                var array = boxesValue as JsonArray;
+                if (array == null)
+                {
+                    throw ProtocolException.BadMessage("block_def.boxes: expected an array");
+                }
+                var boxes = new List<float[]>();
+                for (int index = 0; index < array.Count; index++)
+                {
+                    var entry = array[index] as JsonArray;
+                    if (entry == null || entry.Count != 6)
+                    {
+                        throw ProtocolException.BadMessage(
+                            "block_def.boxes[" + index + "]: expected 6 numbers");
+                    }
+                    var box = new float[6];
+                    for (int axis = 0; axis < 6; axis++)
+                    {
+                        var number = entry[axis] as JsonNumber;
+                        if (number == null)
+                        {
+                            throw ProtocolException.BadMessage(
+                                "block_def.boxes[" + index + "][" + axis
+                                + "]: expected a number");
+                        }
+                        box[axis] = (float)number.DoubleValue;
+                    }
+                    boxes.Add(box);
+                }
+                message.Boxes = boxes;
+            }
             return message;
         }
 
@@ -1533,6 +1629,15 @@ namespace UKMC.Protocol
             obj.Add("name", new JsonString(Name));
             obj.Add("solid", new JsonBool(Solid));
             obj.Add("shape", new JsonString(Shape.ToWireName()));
+            if (Boxes != null)
+            {
+                var boxes = new JsonArray();
+                foreach (float[] entry in Boxes)
+                {
+                    boxes.Add(State.FloatArray(entry));
+                }
+                obj.Add("boxes", boxes);
+            }
             return obj;
         }
 
@@ -1540,6 +1645,39 @@ namespace UKMC.Protocol
         {
             Check.NonZero("block_def.id", Id);
             Check.String("block_def.name", Name, 1, 128);
+            if (Boxes != null)
+            {
+                if (Boxes.Count > ProtocolConstants.MaxCollisionBoxes)
+                {
+                    throw ProtocolException.MessageTooLarge(
+                        "block_def.boxes: " + Boxes.Count + " entries, maximum "
+                        + ProtocolConstants.MaxCollisionBoxes);
+                }
+                for (int index = 0; index < Boxes.Count; index++)
+                {
+                    float[] entry = Boxes[index];
+                    for (int axis = 0; axis < 6; axis++)
+                    {
+                        Check.F32(
+                            "block_def.boxes[" + index + "][" + axis + "]",
+                            entry[axis], 0f, 1f);
+                    }
+                    for (int axis = 0; axis < 3; axis++)
+                    {
+                        if (entry[axis] > entry[axis + 3])
+                        {
+                            throw ProtocolException.BadMessage(
+                                "block_def.boxes[" + index
+                                + "]: min above max on axis " + axis);
+                        }
+                    }
+                }
+            }
+            if (Shape == BlockShape.Custom && Boxes == null)
+            {
+                throw ProtocolException.BadMessage(
+                    "block_def.boxes: required when shape is custom");
+            }
         }
     }
 

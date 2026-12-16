@@ -105,11 +105,6 @@ impl Section {
                     )));
                 }
                 let block_id = u32::from_le_bytes(bytes[20..24].try_into().unwrap());
-                if block_id == 0 {
-                    return Err(ProtocolError::bad_message(
-                        "section.block_id: must be nonzero",
-                    ));
-                }
                 SectionData::Uniform { block_id }
             }
             2 => {
@@ -144,11 +139,6 @@ impl Section {
                 for index in 0..palette_count {
                     let start = 24 + 4 * index;
                     let block_id = u32::from_le_bytes(bytes[start..start + 4].try_into().unwrap());
-                    if block_id == 0 {
-                        return Err(ProtocolError::bad_message(format!(
-                            "section.palette[{index}]: must be nonzero"
-                        )));
-                    }
                     if !seen.insert(block_id) {
                         return Err(ProtocolError::bad_message(format!(
                             "section.palette[{index}]: duplicate block id {block_id}"
@@ -223,15 +213,7 @@ impl Section {
         }
         match &self.data {
             SectionData::Empty => Ok(()),
-            SectionData::Uniform { block_id } => {
-                if *block_id == 0 {
-                    Err(ProtocolError::bad_message(
-                        "section.block_id: must be nonzero",
-                    ))
-                } else {
-                    Ok(())
-                }
-            }
+            SectionData::Uniform { .. } => Ok(()),
             SectionData::Palette { palette, cells } => {
                 if !(1..=MAX_PALETTE).contains(&palette.len()) {
                     return Err(ProtocolError::bad_message(format!(
@@ -241,11 +223,6 @@ impl Section {
                 }
                 let mut seen = HashSet::new();
                 for (index, block_id) in palette.iter().enumerate() {
-                    if *block_id == 0 {
-                        return Err(ProtocolError::bad_message(format!(
-                            "section.palette[{index}]: must be nonzero"
-                        )));
-                    }
                     if !seen.insert(*block_id) {
                         return Err(ProtocolError::bad_message(format!(
                             "section.palette[{index}]: duplicate block id {block_id}"
@@ -331,7 +308,7 @@ mod tests {
     fn rejects_bad_palette_and_lengths() {
         let section = palette();
         let mut bytes = section.encode().unwrap();
-        bytes[24] = 0; // first palette entry
+        bytes[24..28].copy_from_slice(&5u32.to_le_bytes()); // duplicate of entry 1
         assert_eq!(
             Section::decode(&bytes).unwrap_err().code(),
             ErrorCode::BadMessage

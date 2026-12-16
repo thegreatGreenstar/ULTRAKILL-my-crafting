@@ -11,6 +11,7 @@
 //! fields or malformed binary records are rejected with a [`ProtocolError`]
 //! carrying the protocol error code.
 
+pub mod constants;
 pub mod error;
 pub mod frame;
 pub mod hex;

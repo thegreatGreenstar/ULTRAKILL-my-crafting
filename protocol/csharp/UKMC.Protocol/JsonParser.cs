@@ -14,7 +14,7 @@ namespace UKMC.Protocol
     public static class JsonParser
     {
         /// <summary>Deepest allowed JSON nesting, counting the outermost container as level 1.</summary>
-        public const int MaxJsonDepth = 4;
+        public const int MaxJsonDepth = ProtocolConstants.MaxJsonDepth;
 
         private static readonly byte[] Utf8Bom = { 0xEF, 0xBB, 0xBF };
 

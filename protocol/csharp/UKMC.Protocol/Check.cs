@@ -128,6 +128,31 @@ namespace UKMC.Protocol
             }
         }
 
+        /// <summary>Check a finite double against a closed range.</summary>
+        public static void F64(string path, double value, double min, double max)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value))
+            {
+                throw ProtocolException.BadMessage(path + ": not finite");
+            }
+            if (value < min || value > max)
+            {
+                throw ProtocolException.BadMessage(
+                    path + ": " + value.ToString(CultureInfo.InvariantCulture)
+                    + " outside " + min.ToString(CultureInfo.InvariantCulture)
+                    + "..=" + max.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        /// <summary>Check every element of a double array against a closed range.</summary>
+        public static void F64s(string path, double[] values, double min, double max)
+        {
+            for (int index = 0; index < values.Length; index++)
+            {
+                F64(path + "[" + index + "]", values[index], min, max);
+            }
+        }
+
         /// <summary>Reject duplicate entries in an array.</summary>
         public static void Unique<T>(string path, IList<T> values)
         {

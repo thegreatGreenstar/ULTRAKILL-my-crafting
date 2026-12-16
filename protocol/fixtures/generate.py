@@ -42,8 +42,8 @@ MAX_SAFE = 9007199254740991
 
 
 def text(value) -> str:
-    """Compact UTF-8 JSON text, as a payload would be written."""
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    """Canonical UTF-8 JSON text: sorted keys, no whitespace, unescaped UTF-8."""
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False, sort_keys=True)
 
 
 def at(value, path, new):
@@ -145,6 +145,25 @@ WELCOME_TCP = {
     "mod": "0.1.0",
 }
 
+WELCOME_MINIMAL = {
+    "t": "welcome",
+    "side": "horizon",
+    "protocol": 1,
+    "session": SESSION,
+    "transport": "tcp",
+    "frame": {
+        "slot_count": 3,
+        "slot_header_size": 128,
+        "slot_stride": 192,
+        "width_max": 1,
+        "height_max": 1,
+        "max_planes": 1,
+    },
+    "heartbeat_ms": 100,
+    "timeout_ms": 200,
+    "mod": "0.1.0",
+}
+
 READY_SHM = {
     "t": "ready",
     "session": SESSION,
@@ -158,6 +177,13 @@ READY_ACK = {"t": "ready_ack", "session": SESSION}
 PING = {"t": "ping", "id": 7, "ts": 123456}
 PONG = {"t": "pong", "id": 7, "ts": 123456}
 ERROR = {"t": "error", "code": "bad_message", "message": "hello.plugin: too long"}
+ERROR_UNSUPPORTED = {
+    "t": "error",
+    "code": "unsupported_version",
+    "min": 1,
+    "max": 2,
+    "message": "supported versions 1 to 2",
+}
 BYE = {"t": "bye", "reason": "shutdown"}
 
 INPUT = {
@@ -229,6 +255,14 @@ PLAYER = {
 }
 SECTION_UNLOAD = {"t": "section_unload", "world_id": 3, "sections": [[0, 0, 0], [-1, 2, 3]]}
 BLOCK_DEF = {"t": "block_def", "id": 5, "name": "minecraft:stone", "solid": True, "shape": "cube"}
+BLOCK_DEF_BOXES = {
+    "t": "block_def",
+    "id": 6,
+    "name": "minecraft:oak_stairs",
+    "solid": True,
+    "shape": "custom",
+    "boxes": [[0.0, 0.0, 0.0, 1.0, 0.5, 1.0], [0.0, 0.5, 0.0, 0.5, 1.0, 1.0]],
+}
 SWITCH = {"t": "switch", "seq": 1, "v1": True, "reason": "toggle"}
 SWITCH_ACK_OK = {"t": "switch_ack", "seq": 1, "v1": True, "ok": True}
 SWITCH_ACK_FAIL = {
@@ -441,6 +475,82 @@ def json_cases():
             why="JSON payload cap is 16384 bytes",
         )
     )
+
+    # The revised contract: structured version errors, f64 positions,
+    # normalized angles, exact integer syntax, block collision boxes and air.
+    valid("error/unsupported-version", ERROR_UNSUPPORTED)
+    valid("block_def/custom-boxes", BLOCK_DEF_BOXES)
+    valid(
+        "state/angle-boundaries",
+        at(at(at(copy.deepcopy(STATE), "rot.0", 180.0), "rot.1", 90.0), "rot.2", 180.0),
+    )
+    valid(
+        "player/angle-boundaries",
+        at(at(copy.deepcopy(PLAYER), "rot.0", -180.0), "rot.1", -90.0),
+    )
+    valid("ping/id-wraps", {"t": "ping", "id": 4294967295, "ts": MAX_SAFE})
+    valid("welcome/minimal-slot-stride", WELCOME_MINIMAL)
+
+    invalid(
+        "error/unsupported-without-range",
+        {"t": "error", "code": "unsupported_version", "message": "x"},
+        "bad_message",
+    )
+    invalid(
+        "error/range-on-other-code",
+        {"t": "error", "code": "busy", "min": 1, "max": 2, "message": "x"},
+        "bad_message",
+    )
+    invalid(
+        "error/max-below-min",
+        {"t": "error", "code": "unsupported_version", "min": 3, "max": 2, "message": "x"},
+        "bad_message",
+    )
+    invalid("state/yaw-range", at(copy.deepcopy(STATE), "rot.0", 180.5), "bad_message")
+    invalid("state/pitch-range", at(copy.deepcopy(STATE), "rot.1", 90.5), "bad_message")
+    invalid("player/yaw-range", at(copy.deepcopy(PLAYER), "rot.0", 181.0), "bad_message")
+    invalid(
+        "block_def/custom-without-boxes",
+        at(copy.deepcopy(BLOCK_DEF), "shape", "custom"),
+        "bad_message",
+    )
+    invalid(
+        "block_def/boxes-too-many",
+        at(copy.deepcopy(BLOCK_DEF), "boxes", [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]] * 17),
+        "message_too_large",
+    )
+    invalid(
+        "block_def/boxes-range",
+        at(copy.deepcopy(BLOCK_DEF), "boxes", [[0.0, 0.0, 0.0, 1.5, 1.0, 1.0]]),
+        "bad_message",
+    )
+    invalid(
+        "block_def/boxes-order",
+        at(copy.deepcopy(BLOCK_DEF), "boxes", [[0.5, 0.0, 0.0, 0.25, 1.0, 1.0]]),
+        "bad_message",
+    )
+    invalid("ping/id-fraction", '{"t":"ping","id":1.0,"ts":1}', "bad_message")
+    invalid("ping/ts-exponent", '{"t":"ping","id":1,"ts":1e2}', "bad_message")
+    invalid(
+        "pointer/x-after-conversion",
+        at(copy.deepcopy(POINTER), "x", 1.0000001),
+        "bad_message",
+    )
+    welcome = copy.deepcopy(WELCOME_SHM)
+    at(welcome, "frame.slot_stride", 128)
+    at(welcome, "frame.size", 128 + 3 * 128)
+    invalid("welcome/slot-stride-below-min", welcome, "bad_message")
+
+    ready = copy.deepcopy(READY_TCP)
+    ready["mapping"] = None
+    invalid("ready/tcp-with-null-mapping", ready, "bad_message", "null is a type error, not an absent field")
+    invalid("block_def/null-boxes", at(copy.deepcopy(BLOCK_DEF), "boxes", None), "bad_message")
+    invalid(
+        "error/null-range",
+        {"t": "error", "code": "busy", "min": None, "max": None, "message": "x"},
+        "bad_message",
+    )
+
     return cases
 
 
@@ -467,7 +577,8 @@ def record_cases():
     focus = text(FOCUS).encode()
     section = section_bytes(kind=0)
     frame = bytes(1024)
-    cases = [
+    tcp = {"transport": "tcp", "slot_stride": 1024}
+    return [
         case(
             "record/json",
             "record",
@@ -487,76 +598,55 @@ def record_cases():
             "record",
             True,
             record(3, frame),
-            slot_stride=1024,
             expect={"kind": "frame", "payload_hex": frame.hex()},
+            **tcp,
         ),
+        case("record/bad-magic", "record", False, record(1, focus, magic=b"UKMX"), error="bad_record"),
+        case("record/bad-kind", "record", False, record(4, focus), error="bad_record"),
+        case("record/nonzero-flags", "record", False, record(1, focus, flags=1), error="bad_record"),
+        case("record/nonzero-reserved", "record", False, record(1, focus, reserved=1), error="bad_record"),
+        case("record/json-oversize", "record", False, record(1, b" " * 16385), error="message_too_large"),
+        case("record/json-too-short", "record", False, record(1, b" "), error="bad_record"),
+        case("record/section-too-short", "record", False, record(2, bytes(19)), error="bad_record"),
+        case("record/truncated", "record", False, record(1, focus)[:-1], error="bad_record"),
         case(
-            "record/bad-magic",
+            "record/frame-on-shm",
             "record",
             False,
-            record(1, focus, magic=b"UKMX"),
+            record(3, frame),
+            transport="shm",
+            slot_stride=1024,
             error="bad_record",
-        ),
-        case(
-            "record/bad-kind",
-            "record",
-            False,
-            record(4, focus),
-            error="bad_record",
-        ),
-        case(
-            "record/nonzero-flags",
-            "record",
-            False,
-            record(1, focus, flags=1),
-            error="bad_record",
-        ),
-        case(
-            "record/nonzero-reserved",
-            "record",
-            False,
-            record(1, focus, reserved=1),
-            error="bad_record",
-        ),
-        case(
-            "record/json-oversize",
-            "record",
-            False,
-            record(1, b" " * 16385),
-            error="message_too_large",
-        ),
-        case(
-            "record/json-too-short",
-            "record",
-            False,
-            record(1, b" "),
-            error="message_too_large",
-        ),
-        case(
-            "record/truncated",
-            "record",
-            False,
-            record(1, focus)[:-1],
-            error="bad_record",
+            why="kind 3 is only valid when the negotiated transport is tcp",
         ),
         case(
             "record/frame-without-stride",
             "record",
             False,
             record(3, frame),
+            transport="tcp",
             error="bad_record",
-            why="slot_stride is negotiated before any frame record",
         ),
         case(
-            "record/frame-wrong-length",
+            "record/frame-too-short",
             "record",
             False,
             record(3, frame[:-1]),
+            transport="tcp",
+            slot_stride=1024,
+            error="bad_record",
+        ),
+        case(
+            "record/frame-too-long",
+            "record",
+            False,
+            record(3, frame + b"\0"),
+            transport="tcp",
             slot_stride=1024,
             error="message_too_large",
         ),
     ]
-    return cases
+
 
 
 # ---------------------------------------------------------------------------
@@ -600,11 +690,15 @@ def section_bytes(
 def section_cases():
     empty = section_bytes(world_id=1, sx=-1, sy=2, sz=-3, kind=0)
     uniform = section_bytes(world_id=2, sx=1, sy=-2, sz=3, kind=1, block_id=9)
+    uniform_air = section_bytes(world_id=2, kind=1, block_id=0)
     palette = section_bytes(world_id=3, kind=2, palette=(3, 5))
+    palette_air = section_bytes(world_id=3, kind=2, palette=(0, 5))
     cases = [
         case("section/empty", "section", True, empty),
         case("section/uniform", "section", True, uniform),
+        case("section/uniform-air", "section", True, uniform_air),
         case("section/palette", "section", True, palette),
+        case("section/palette-with-air", "section", True, palette_air),
     ]
 
     def invalid(name, payload, why=""):
@@ -625,7 +719,6 @@ def section_cases():
     broken = bytearray(empty)
     broken[0:4] = struct.pack("<I", 0)
     invalid("section/world-id-zero", bytes(broken))
-    invalid("section/uniform-id-zero", section_bytes(kind=1, block_id=0))
     invalid("section/palette-count-zero", section_bytes(kind=2, palette_count=0))
     invalid(
         "section/palette-count-high",
@@ -633,14 +726,14 @@ def section_cases():
     )
     invalid("section/palette-reserved", section_bytes(kind=2, palette_reserved=1))
     invalid("section/palette-duplicate", section_bytes(kind=2, palette=(4, 4)))
+    invalid("section/palette-two-airs", section_bytes(kind=2, palette=(0, 0)))
     invalid(
         "section/palette-cell-high",
         section_bytes(kind=2, palette=(4,), cells=[1] * 4096),
     )
-    invalid("section/palette-zero-id", section_bytes(kind=2, palette=(0,)))
-    truncated = palette[:-1]
-    invalid("section/palette-truncated", truncated)
+    invalid("section/palette-truncated", palette[:-1])
     return cases
+
 
 
 # ---------------------------------------------------------------------------
@@ -711,16 +804,17 @@ LIMITS = {"width_max": 8, "height_max": 8, "max_planes": 3, "slot_stride": 1024}
 
 
 def frame_cases():
+    limits = {"width_max": 4, "height_max": 2, "max_planes": 3, "slot_stride": 1024}
     color = plane(offset=128, width=4, height=2)
     stain = plane(offset=160, width=4, height=2, fmt=2, purpose=2)
-    oil = plane(offset=168, width=2, height=2, purpose=3)
+    oil = plane(offset=168, width=4, height=2, purpose=3)
     cases = [
         case(
             "slot/one-color-plane",
             "slot",
             True,
             slot(frame_header(planes=(color,))),
-            limits=LIMITS,
+            limits=limits,
             expect={"frame_id": 1, "plane_count": 1, "color_width": 4, "color_height": 2},
         ),
         case(
@@ -728,32 +822,26 @@ def frame_cases():
             "slot",
             True,
             slot(frame_header(frame_id=9, planes=(color, stain, oil))),
-            limits=LIMITS,
+            limits=limits,
             expect={"frame_id": 9, "plane_count": 3},
         ),
         case(
-            "slot/bottom-left-linear",
+            "slot/bottom-left",
             "slot",
             True,
-            slot(
-                frame_header(
-                    planes=(
-                        plane(origin=1, color_space=1),
-                    )
-                )
-            ),
-            limits=LIMITS,
+            slot(frame_header(planes=(plane(offset=128, width=4, height=2, origin=1),))),
+            limits=limits,
         ),
     ]
 
-    def invalid(name, payload, why=""):
+    def invalid(name, payload, why="", limits=limits):
         cases.append(
             case(
                 name,
                 "slot",
                 False,
                 payload,
-                limits=LIMITS,
+                limits=limits,
                 error="frame_invalid",
                 why=why,
             )
@@ -771,43 +859,71 @@ def frame_cases():
         "slot/plane-count-high",
         slot(frame_header(planes=(color,), plane_count=4)),
     )
-    invalid("slot/unused-descriptor", slot(frame_header(planes=(color,))[:-64] + bytes([1]) + bytes(31) + bytes(32)))
+    invalid(
+        "slot/plane-count-above-max",
+        slot(frame_header(planes=(color, stain))),
+        limits={"width_max": 4, "height_max": 2, "max_planes": 1, "slot_stride": 1024},
+    )
+    invalid(
+        "slot/unused-descriptor",
+        slot(frame_header(planes=(color,))[:-64] + bytes([1]) + bytes(31) + bytes(32)),
+    )
     invalid("slot/no-color-plane", slot(frame_header(planes=(stain,))))
     invalid(
         "slot/duplicate-purpose",
-        slot(frame_header(planes=(color, plane(offset=160, purpose=1)))),
+        slot(frame_header(planes=(color, plane(offset=160, width=4, height=2, purpose=1)))),
     )
-    invalid("slot/offset-low", slot(frame_header(planes=(plane(offset=127),))))
-    invalid("slot/offset-unaligned", slot(frame_header(planes=(plane(offset=129),))))
-    invalid("slot/stride", slot(frame_header(planes=(plane(stride=4),))))
-    invalid("slot/byte-length", slot(frame_header(planes=(plane(byte_length=15),))))
+    invalid("slot/offset-low", slot(frame_header(planes=(plane(offset=127, width=4, height=2),))))
+    invalid("slot/offset-unaligned", slot(frame_header(planes=(plane(offset=129, width=4, height=2),))))
+    invalid("slot/stride", slot(frame_header(planes=(plane(offset=128, width=4, height=2, stride=4),))))
     invalid(
-        "slot/width-over-negotiated",
-        slot(frame_header(planes=(plane(width=9, height=1),))),
+        "slot/byte-length",
+        slot(frame_header(planes=(plane(offset=128, width=4, height=2, byte_length=31),))),
     )
-    invalid("slot/width-over-limit", slot(frame_header(planes=(plane(width=1025, height=1),))))
-    invalid("slot/r8-color", slot(frame_header(planes=(plane(fmt=2, purpose=1),))))
-    invalid("slot/rgba-stain", slot(frame_header(planes=(color, plane(offset=160, fmt=1, purpose=2)))))
-    invalid("slot/outside-slot", slot(frame_header(planes=(plane(offset=1000, width=8, height=2),))))
+    invalid(
+        "slot/width-differs",
+        slot(frame_header(planes=(plane(offset=128, width=3, height=2),))),
+    )
+    invalid(
+        "slot/height-differs",
+        slot(frame_header(planes=(plane(offset=128, width=4, height=1),))),
+    )
+    invalid(
+        "slot/width-over-1024",
+        slot(frame_header(planes=(plane(offset=128, width=1025, height=1),))),
+        limits={"width_max": 1024, "height_max": 2, "max_planes": 3, "slot_stride": 1024},
+    )
+    invalid("slot/linear-color-space", slot(frame_header(planes=(plane(offset=128, width=4, height=2, color_space=1),))))
+    invalid("slot/r8-color", slot(frame_header(planes=(plane(offset=128, width=4, height=2, fmt=2, purpose=1),))))
+    invalid(
+        "slot/rgba-stain",
+        slot(frame_header(planes=(color, plane(offset=160, width=4, height=2, fmt=1, purpose=2)))),
+    )
+    invalid(
+        "slot/outside-slot",
+        slot(frame_header(planes=(plane(offset=1000, width=4, height=2),))),
+    )
+    invalid(
+        "slot/offset-overflow",
+        slot(frame_header(planes=(plane(offset=0xFFFFFFF0, width=4, height=2),))),
+    )
     invalid(
         "slot/overlap",
-        slot(frame_header(planes=(color, plane(offset=136, purpose=3)))),
+        slot(frame_header(planes=(color, plane(offset=136, width=4, height=2, purpose=3)))),
     )
-    invalid(
-        "slot/plane-flags",
-        slot(frame_header(planes=(plane(flags=2),))),
-    )
+    invalid("slot/plane-flags", slot(frame_header(planes=(plane(offset=128, width=4, height=2, flags=2),))))
     invalid(
         "slot/plane-flags-r8",
         slot(frame_header(planes=(stain, plane(offset=160, width=4, height=2, fmt=2, purpose=2, flags=1)))),
     )
-    invalid("slot/plane-reserved", slot(frame_header(planes=(plane(reserved=1),))))
-    # Negotiated max_planes is 3, so exceed the width_max instead.
+    invalid("slot/plane-reserved", slot(frame_header(planes=(plane(offset=128, width=4, height=2, reserved=1),))))
     invalid(
-        "slot/height-over-negotiated",
-        slot(frame_header(planes=(plane(width=1, height=9),))),
+        "slot/stride-below-min",
+        slot(frame_header(planes=(plane(offset=128, width=1, height=1),)), stride=128),
+        limits={"width_max": 1, "height_max": 1, "max_planes": 3, "slot_stride": 128},
     )
     return cases
+
 
 
 # ---------------------------------------------------------------------------
@@ -865,6 +981,36 @@ def segment_cases():
     invalid("segment/stride-range", segment_bytes(slot_stride=64, segment_size=128 + 3 * 64))
     invalid("segment/size", segment_bytes(segment_size=1))
     invalid("segment/reserved", segment_bytes(reserved=1))
+    return cases
+
+
+def segment_prefix_cases():
+    stride = 1024
+    session = SESSION
+    size = 128 + 3 * stride
+    header = segment_bytes(slot_stride=stride, session=bytes.fromhex(session))
+
+    def prefix():
+        return header + struct.pack("<I", 0) + bytes(60)
+
+    expected = {"session": session, "slot_stride": stride, "segment_size": size}
+    cases = [case("segment/prefix-valid", "segment_prefix", True, prefix(), **expected)]
+
+    def invalid(name, payload, why="", **overrides):
+        fields = {**expected, **overrides}
+        cases.append(
+            case(name, "segment_prefix", False, payload, error="frame_invalid", why=why, **fields)
+        )
+
+    broken = bytearray(prefix())
+    broken[100] = 1
+    invalid("segment/prefix-reserved-bytes", bytes(broken))
+    broken = bytearray(prefix())
+    broken[64] = 1 << 5
+    invalid("segment/prefix-mailbox-bits", bytes(broken))
+    invalid("segment/prefix-session", prefix(), session="f" * 32)
+    invalid("segment/prefix-stride", prefix(), slot_stride=704)
+    invalid("segment/prefix-size", prefix(), segment_size=999)
     return cases
 
 
@@ -974,7 +1120,10 @@ def main():
     write("records.json", record_cases())
     write("sections.json", section_cases())
     write("frames.json", frame_cases())
-    write("segment.json", segment_cases() + mailbox_cases())
+    write(
+        "segment.json",
+        segment_cases() + segment_prefix_cases() + mailbox_cases(),
+    )
     write("rendezvous.json", rendezvous_cases())
     write("versions.json", version_cases())
 

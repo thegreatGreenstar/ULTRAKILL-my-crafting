@@ -3,48 +3,48 @@
     "name": "rendezvous/valid",
     "type": "rendezvous",
     "valid": true,
-    "payload_text": "{\"magic\":\"UKMC\",\"version\":1,\"protocol_min\":1,\"protocol_max\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"port\":32123,\"token\":\"fedcba9876543210fedcba9876543210\",\"pid\":1234}"
+    "payload_text": "{\"magic\":\"UKMC\",\"pid\":1234,\"port\":32123,\"protocol_max\":1,\"protocol_min\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"token\":\"fedcba9876543210fedcba9876543210\",\"version\":1}"
   },
   {
     "name": "rendezvous/magic",
     "type": "rendezvous",
     "valid": false,
-    "payload_text": "{\"magic\":\"NOPE\",\"version\":1,\"protocol_min\":1,\"protocol_max\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"port\":32123,\"token\":\"fedcba9876543210fedcba9876543210\",\"pid\":1234}",
+    "payload_text": "{\"magic\":\"NOPE\",\"pid\":1234,\"port\":32123,\"protocol_max\":1,\"protocol_min\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"token\":\"fedcba9876543210fedcba9876543210\",\"version\":1}",
     "error": "bad_message"
   },
   {
     "name": "rendezvous/version",
     "type": "rendezvous",
     "valid": false,
-    "payload_text": "{\"magic\":\"UKMC\",\"version\":2,\"protocol_min\":1,\"protocol_max\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"port\":32123,\"token\":\"fedcba9876543210fedcba9876543210\",\"pid\":1234}",
+    "payload_text": "{\"magic\":\"UKMC\",\"pid\":1234,\"port\":32123,\"protocol_max\":1,\"protocol_min\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"token\":\"fedcba9876543210fedcba9876543210\",\"version\":2}",
     "error": "bad_message"
   },
   {
     "name": "rendezvous/range",
     "type": "rendezvous",
     "valid": false,
-    "payload_text": "{\"magic\":\"UKMC\",\"version\":1,\"protocol_min\":3,\"protocol_max\":2,\"session\":\"0123456789abcdef0123456789abcdef\",\"port\":32123,\"token\":\"fedcba9876543210fedcba9876543210\",\"pid\":1234}",
+    "payload_text": "{\"magic\":\"UKMC\",\"pid\":1234,\"port\":32123,\"protocol_max\":2,\"protocol_min\":3,\"session\":\"0123456789abcdef0123456789abcdef\",\"token\":\"fedcba9876543210fedcba9876543210\",\"version\":1}",
     "error": "bad_message"
   },
   {
     "name": "rendezvous/session",
     "type": "rendezvous",
     "valid": false,
-    "payload_text": "{\"magic\":\"UKMC\",\"version\":1,\"protocol_min\":1,\"protocol_max\":1,\"session\":\"0123456789ABCDEF0123456789ABCDEF\",\"port\":32123,\"token\":\"fedcba9876543210fedcba9876543210\",\"pid\":1234}",
+    "payload_text": "{\"magic\":\"UKMC\",\"pid\":1234,\"port\":32123,\"protocol_max\":1,\"protocol_min\":1,\"session\":\"0123456789ABCDEF0123456789ABCDEF\",\"token\":\"fedcba9876543210fedcba9876543210\",\"version\":1}",
     "error": "bad_message"
   },
   {
     "name": "rendezvous/port",
     "type": "rendezvous",
     "valid": false,
-    "payload_text": "{\"magic\":\"UKMC\",\"version\":1,\"protocol_min\":1,\"protocol_max\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"port\":0,\"token\":\"fedcba9876543210fedcba9876543210\",\"pid\":1234}",
+    "payload_text": "{\"magic\":\"UKMC\",\"pid\":1234,\"port\":0,\"protocol_max\":1,\"protocol_min\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"token\":\"fedcba9876543210fedcba9876543210\",\"version\":1}",
     "error": "bad_message"
   },
   {
     "name": "rendezvous/pid",
     "type": "rendezvous",
     "valid": false,
-    "payload_text": "{\"magic\":\"UKMC\",\"version\":1,\"protocol_min\":1,\"protocol_max\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"port\":32123,\"token\":\"fedcba9876543210fedcba9876543210\",\"pid\":0}",
+    "payload_text": "{\"magic\":\"UKMC\",\"pid\":0,\"port\":32123,\"protocol_max\":1,\"protocol_min\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"token\":\"fedcba9876543210fedcba9876543210\",\"version\":1}",
     "error": "bad_message"
   },
   {

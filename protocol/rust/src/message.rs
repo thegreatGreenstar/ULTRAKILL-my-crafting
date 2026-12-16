@@ -17,6 +17,8 @@ use crate::version::VersionRange;
 
 /// Largest integer that IEEE 754 doubles represent exactly.
 pub const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+/// Largest number of collision boxes in one block definition.
+pub const MAX_COLLISION_BOXES: usize = 16;
 
 /// Every JSON message type name in version 1.
 pub const MESSAGE_TYPES: [&str; 21] = [
@@ -156,13 +158,29 @@ pub struct FrameDescriptor {
     pub width_max: u16,
     pub height_max: u16,
     pub max_planes: u8,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_some"
+    )]
     pub file: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_some"
+    )]
     pub size: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_some"
+    )]
     pub dev: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_some"
+    )]
     pub ino: Option<String>,
 }
 
@@ -193,7 +211,11 @@ pub struct Mapping {
 pub struct Ready {
     pub session: String,
     pub transport: Transport,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_some"
+    )]
     pub mapping: Option<Mapping>,
 }
 
@@ -221,6 +243,18 @@ pub struct Pong {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Error {
     pub code: ErrorCode,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_some"
+    )]
+    pub min: Option<u16>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_some"
+    )]
+    pub max: Option<u16>,
     pub message: String,
 }
 
@@ -273,11 +307,11 @@ pub struct State {
     pub seq: u64,
     pub world_id: u32,
     pub mode: WorldMode,
-    pub pos: [f32; 3],
+    pub pos: [f64; 3],
     pub rot: [f32; 3],
     pub fov: f32,
-    pub feet: [f32; 3],
-    pub velocity: [f32; 3],
+    pub feet: [f64; 3],
+    pub velocity: [f64; 3],
     pub on_ground: bool,
 }
 
@@ -335,7 +369,7 @@ pub struct World {
     pub dimension: String,
     pub min_y: i32,
     pub max_y: i32,
-    pub at: [f32; 3],
+    pub at: [f64; 3],
 }
 
 /// Mod to plugin, close the world.
@@ -348,7 +382,7 @@ pub struct WorldClose {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Player {
     pub world_id: u32,
-    pub pos: [f32; 3],
+    pub pos: [f64; 3],
     pub rot: [f32; 2],
     pub sky_light: f32,
 }
@@ -367,6 +401,12 @@ pub struct BlockDef {
     pub name: String,
     pub solid: bool,
     pub shape: BlockShape,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_some"
+    )]
+    pub boxes: Option<Vec<[f32; 6]>>,
 }
 
 /// Mod to plugin, request a V1/Steve mode.
@@ -383,7 +423,11 @@ pub struct SwitchAck {
     pub seq: u64,
     pub v1: bool,
     pub ok: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_some"
+    )]
     pub error: Option<String>,
 }
 
@@ -656,6 +700,25 @@ fn check_f32s(path: &str, values: &[f32], min: f32, max: f32) -> Result<()> {
     Ok(())
 }
 
+fn check_f64(path: &str, value: f64, min: f64, max: f64) -> Result<()> {
+    if !value.is_finite() {
+        return Err(ProtocolError::bad_message(format!("{path}: not finite")));
+    }
+    if value < min || value > max {
+        return Err(ProtocolError::bad_message(format!(
+            "{path}: {value} outside {min}..={max}"
+        )));
+    }
+    Ok(())
+}
+
+fn check_f64s(path: &str, values: &[f64], min: f64, max: f64) -> Result<()> {
+    for (index, value) in values.iter().enumerate() {
+        check_f64(&format!("{path}[{index}]"), *value, min, max)?;
+    }
+    Ok(())
+}
+
 impl Hello {
     pub fn validate(&self) -> Result<()> {
         check_hex32("hello.token", &self.token)?;
@@ -691,10 +754,13 @@ impl FrameDescriptor {
                 self.slot_header_size
             )));
         }
-        if self.slot_stride < 128 || self.slot_stride > crate::frame::MAX_SLOT_STRIDE {
+        if self.slot_stride < crate::frame::MIN_SLOT_STRIDE
+            || self.slot_stride > crate::frame::MAX_SLOT_STRIDE
+        {
             return Err(ProtocolError::bad_message(format!(
-                "welcome.frame.slot_stride: {} outside 128..={}",
+                "welcome.frame.slot_stride: {} outside {}..={}",
                 self.slot_stride,
+                crate::frame::MIN_SLOT_STRIDE,
                 crate::frame::MAX_SLOT_STRIDE
             )));
         }
@@ -900,7 +966,31 @@ impl Pong {
 
 impl Error {
     pub fn validate(&self) -> Result<()> {
-        check_string("error.message", &self.message, 0, 256)
+        check_string("error.message", &self.message, 0, 256)?;
+        match (
+            self.code == ErrorCode::UnsupportedVersion,
+            self.min,
+            self.max,
+        ) {
+            (true, Some(min), Some(max)) => {
+                if min == 0 {
+                    return Err(ProtocolError::bad_message("error.min: must be nonzero"));
+                }
+                if max < min {
+                    return Err(ProtocolError::bad_message(
+                        "error.max: must be at least error.min",
+                    ));
+                }
+                Ok(())
+            }
+            (true, _, _) => Err(ProtocolError::bad_message(
+                "error.min and error.max: required when code is unsupported_version",
+            )),
+            (false, None, None) => Ok(()),
+            (false, _, _) => Err(ProtocolError::bad_message(
+                "error.min and error.max: only allowed when code is unsupported_version",
+            )),
+        }
     }
 }
 
@@ -957,13 +1047,13 @@ impl State {
     pub fn validate(&self) -> Result<()> {
         check_seq("state.seq", self.seq)?;
         check_nonzero("state.world_id", self.world_id)?;
-        check_f32s("state.pos", &self.pos, -30_000_000.0, 30_000_000.0)?;
-        check_f32("state.rot[0]", self.rot[0], -360_000.0, 360_000.0)?;
-        check_f32("state.rot[1]", self.rot[1], -360_000.0, 360_000.0)?;
-        check_f32("state.rot[2]", self.rot[2], -360.0, 360.0)?;
+        check_f64s("state.pos", &self.pos, -30_000_000.0, 30_000_000.0)?;
+        check_f32("state.rot[0]", self.rot[0], -180.0, 180.0)?;
+        check_f32("state.rot[1]", self.rot[1], -90.0, 90.0)?;
+        check_f32("state.rot[2]", self.rot[2], -180.0, 180.0)?;
         check_f32("state.fov", self.fov, 1.0, 179.0)?;
-        check_f32s("state.feet", &self.feet, -30_000_000.0, 30_000_000.0)?;
-        check_f32s("state.velocity", &self.velocity, -10_000.0, 10_000.0)?;
+        check_f64s("state.feet", &self.feet, -30_000_000.0, 30_000_000.0)?;
+        check_f64s("state.velocity", &self.velocity, -10_000.0, 10_000.0)?;
         Ok(())
     }
 }
@@ -1023,7 +1113,7 @@ impl World {
                 "world.max_y: outside min_y..=4096",
             ));
         }
-        check_f32s("world.at", &self.at, -30_000_000.0, 30_000_000.0)
+        check_f64s("world.at", &self.at, -30_000_000.0, 30_000_000.0)
     }
 }
 
@@ -1036,8 +1126,9 @@ impl WorldClose {
 impl Player {
     pub fn validate(&self) -> Result<()> {
         check_nonzero("player.world_id", self.world_id)?;
-        check_f32s("player.pos", &self.pos, -30_000_000.0, 30_000_000.0)?;
-        check_f32s("player.rot", &self.rot, -360_000.0, 360_000.0)?;
+        check_f64s("player.pos", &self.pos, -30_000_000.0, 30_000_000.0)?;
+        check_f32("player.rot[0]", self.rot[0], -180.0, 180.0)?;
+        check_f32("player.rot[1]", self.rot[1], -90.0, 90.0)?;
         check_f32("player.sky_light", self.sky_light, 0.0, 1.0)
     }
 }
@@ -1066,7 +1157,38 @@ impl SectionUnload {
 impl BlockDef {
     pub fn validate(&self) -> Result<()> {
         check_nonzero("block_def.id", self.id)?;
-        check_string("block_def.name", &self.name, 1, 128)
+        check_string("block_def.name", &self.name, 1, 128)?;
+        if let Some(boxes) = &self.boxes {
+            if boxes.len() > MAX_COLLISION_BOXES {
+                return Err(ProtocolError::message_too_large(format!(
+                    "block_def.boxes: {} entries, maximum {MAX_COLLISION_BOXES}",
+                    boxes.len()
+                )));
+            }
+            for (index, entry) in boxes.iter().enumerate() {
+                for (axis, value) in entry.iter().enumerate() {
+                    check_f32(
+                        &format!("block_def.boxes[{index}][{axis}]"),
+                        *value,
+                        0.0,
+                        1.0,
+                    )?;
+                }
+                for axis in 0..3 {
+                    if entry[axis] > entry[axis + 3] {
+                        return Err(ProtocolError::bad_message(format!(
+                            "block_def.boxes[{index}]: min above max on axis {axis}"
+                        )));
+                    }
+                }
+            }
+        }
+        if self.shape == BlockShape::Custom && self.boxes.is_none() {
+            return Err(ProtocolError::bad_message(
+                "block_def.boxes: required when shape is custom",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -1095,6 +1217,18 @@ impl SwitchAck {
 /// Round a byte count up to a multiple of 4.
 pub fn align4(value: u32) -> u32 {
     (value + 3) & !3
+}
+
+/// Accept an optional field only when it is absent or has its real type.
+///
+/// Plain `Option<T>` also accepts an explicit JSON `null`, but the protocol
+/// treats a conditional field as present or absent, so null is a type error.
+fn deserialize_some<'de, D, T>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 #[cfg(test)]

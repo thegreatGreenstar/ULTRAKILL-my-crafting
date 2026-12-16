@@ -71,10 +71,6 @@ namespace UKMC.Protocol
 
         internal override void Validate()
         {
-            if (BlockId == 0)
-            {
-                throw ProtocolException.BadMessage("section.block_id: must be nonzero");
-            }
         }
 
         internal override void Write(List<byte> bytes)
@@ -107,11 +103,6 @@ namespace UKMC.Protocol
             for (int index = 0; index < Palette.Count; index++)
             {
                 uint blockId = Palette[index];
-                if (blockId == 0)
-                {
-                    throw ProtocolException.BadMessage(
-                        "section.palette[" + index + "]: must be nonzero");
-                }
                 if (!seen.Add(blockId))
                 {
                     throw ProtocolException.BadMessage(
@@ -212,11 +203,6 @@ namespace UKMC.Protocol
                             + (SectionConstants.SectionHeaderSize + 4));
                     }
                     uint blockId = Binary.U32At(bytes, 20);
-                    if (blockId == 0)
-                    {
-                        throw ProtocolException.BadMessage(
-                            "section.block_id: must be nonzero");
-                    }
                     section.Data = new UniformSectionData { BlockId = blockId };
                     break;
                 case 2:
@@ -253,11 +239,6 @@ namespace UKMC.Protocol
                     {
                         int start = 24 + 4 * index;
                         uint paletteId = Binary.U32At(bytes, start);
-                        if (paletteId == 0)
-                        {
-                            throw ProtocolException.BadMessage(
-                                "section.palette[" + index + "]: must be nonzero");
-                        }
                         if (!seen.Add(paletteId))
                         {
                             throw ProtocolException.BadMessage(
