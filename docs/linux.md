@@ -36,6 +36,7 @@ On Linux:
 * ULTRAKILL runs its Windows build under Proton, with BepInEx 5 in the prefix, the same way BepInEx mods already run for this game.
 * The Horizon mod is a native Rust `.hmod` and talks to the plugin over a cross-platform local transport.
 * Minecraft never runs inside a Wine prefix. The issue 49 recipe is not needed.
+* The Steam Linux Runtime container shares the host `/dev/shm` with the game. On 2026-12-15 the host `/dev/shm` was tmpfs device 0:28, and the live `ULTRAKILL.exe` process inside the Proton container showed the same mount (id 44 40, device 0:28, `shared:3`), so a memory-mapped file there is visible to both the native mod and the Proton plugin. `/run/user/1000` is not a writable shared path, and `/tmp` is not relied on. The r2modman Flatpak is not in the launch chain: the Steam launch option runs `web_start_wrapper.sh`, which `exec`s `%command%` with no `flatpak run`, `flatpak-spawn` or `bwrap`.
 
 That removes the `kernel32` failure at the source. The picture path, input path and focus handling move into our own protocol and plugin code instead of Win32 shared memory [UKP-49], [UKP-15].
 
@@ -52,6 +53,8 @@ A scan of the 0.2.0 plugin sources under `uk/` found only three C# files with Wi
 | `uk/src/InputFeeder.cs` | `user32.dll` `GetForegroundWindow`, `GetWindowThreadProcessId` for `InForeground()` (lines 122-132) | Replace the foreground check with a signal from the Horizon mod or a config switch. The Unity Input System virtual keyboard and mouse in the same file are portable. |
 
 Everything else is neutral C#/.NET, Unity and BepInEx code. Log paths use `Paths.BepInExRootPath`. The link uses `TcpClient` WebSocket in `uk/src/WebSocketClient.cs` and `Link.cs`. The project file has Windows build paths only.
+
+BepInEx injects through the game directory's `winhttp.dll` and `doorstop_config.ini`, with `WINEDLLOVERRIDES="winhttp,version=n,b"`. Doorstop resolves its target assembly against the game directory, so the profile's BepInEx must be reachable there. A symlink from the game directory to the profile's `BepInEx` worked. The standalone probes in `probes/ultrakill-plugin/` prove the chain.
 
 The cross-process link already runs over loopback TCP, so the protocol direction does not depend on Windows.
 

@@ -26,12 +26,15 @@ Play Minecraft 26.3 on Horizon as V1 from ULTRAKILL with the real game's movemen
 | Project direction and design | Yes, [docs/direction.md](direction.md), [docs/design.md](design.md) | Decisions recorded as they are made |
 | Documentation and skill checks | Yes, `tools/ci/check_docs.py`, `tests/` | More checks as code lands |
 | Agent skills | Yes, `.opencode/skills/` | New skills for build, protocol and review |
+| Debug probes | Yes, `probes/native-runtime/` and `probes/ultrakill-plugin/` | Opt-in extras inside the main project, never shipped. Each probe builds alone so one broken feature does not hide the rest. |
 | Native Horizon mod crate | A runtime probe in `probes/native-runtime/` | Minimal mod that builds and loads, then overlay and HUD, then the full V1 link |
 | ULTRAKILL BepInEx plugin | No | Companion half that serves input and state and returns the picture |
 | Protocol | No | Versioned, documented, cross-platform, with fake peers for tests |
 | Linux support | No | First priority: native Horizon plus Proton ULTRAKILL |
 | Windows support | No | Kept working after Linux works |
 | Parity with UKPassthrough | No | Feature list tracked in [docs/todo.md](todo.md) |
+
+Probes are debug-only extras inside the main project, shaped like submodules without the ceremony. Each lives in its own folder with its own project, dependencies and README, shares no code with the others, and is disabled by default. `UKMC_PROBES=1` activates one build. They are excluded from the shipped mod and from CI, so they add no runtime size and a game update can break one without hiding the result of another. If a probe outgrows the tree, it can move to its own repository and be pulled back in as a git submodule.
 
 ## Principles
 
@@ -66,6 +69,8 @@ For the maintainer: the picture transport between the ULTRAKILL plugin and the H
 * (a) Local TCP with framed RGBA frames. Simple, portable, every OS, copies each frame through the kernel.
 * (b) Platform shared memory with `memmap2` (POSIX shared memory on Linux, named mapping on Windows) and a small TCP control channel. Fast, but more platform code.
 * (c) Start with (a), keep the frame header neutral, and switch to (b) when profiling shows it matters.
+
+Chosen on 2026-12-15: **(b)**, with one refinement. On Linux the frame mapping is an ordinary file on a tmpfs directory both halves can open, because a file path is what crosses the native-Horizon to Proton-ULTRAKILL boundary, and upstream's named mapping needed both sides in one prefix [UKP-49]. On Windows, where both halves are native, it will be a named pagefile-backed section instead [MS-FILEMAP]. The mapping is RAM-backed, excluded from core dumps and locked when the memory limit allows, so normal frame traffic does not reach the disk [TMPFS], [MLOCK], [MADVISE]. The control channel stays loopback TCP with a token, and a TCP frame transport stays supported behind the same frame header as a fallback. The reason and the rest of the design are in [docs/design.md](design.md#transport-and-protocol) and its decisions log.
 
 Separately, the picture upload route into Horizon:
 

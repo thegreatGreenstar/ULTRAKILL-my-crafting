@@ -1,0 +1,17 @@
+<!-- SPDX-License-Identifier: MIT -->
+<Project>
+  <!--
+    The probes are part of the main project but are not built by default.
+    They are excluded from CI and from the mod build. Activate one by
+    setting UKMC_PROBES=1 when building that probe's directory.
+  -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsPublishable>false</IsPublishable>
+    <ProbesEnabled Condition="'$(ProbesEnabled)' == ''">$(UKMC_PROBES)</ProbesEnabled>
+  </PropertyGroup>
+
+  <Target Name="ProbeOptIn" BeforeTargets="Build" Condition="'$(ProbesEnabled)' != '1'">
+    <Error Text="This probe is disabled by default. Set UKMC_PROBES=1 to build it." />
+  </Target>
+</Project>

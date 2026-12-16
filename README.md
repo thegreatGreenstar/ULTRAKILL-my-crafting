@@ -18,6 +18,7 @@ Work is tracked in the GitHub issue tree under the [Playable on Linux milestone]
 | [docs/why.md](docs/why.md) | The problem, what this project does instead, and what it gives today |
 | [docs/direction.md](docs/direction.md) | Where the project is going, scope, principles and open decisions |
 | [docs/design.md](docs/design.md) | Architecture, the two halves, the plan and the decisions log |
+| [docs/security.md](docs/security.md) | Threat model, trust boundaries and the security audit of the frame transport |
 | [docs/horizon.md](docs/horizon.md) | What Horizon is and what its native mod API gives a mod |
 | [docs/upstream.md](docs/upstream.md) | How UKPassthrough works and what to keep or replace |
 | [docs/linux.md](docs/linux.md) | Linux state upstream, our Linux approach and the local Proton setup |
