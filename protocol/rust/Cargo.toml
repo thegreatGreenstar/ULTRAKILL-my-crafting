@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "ukmc-protocol"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Version 1 wire protocol types shared by the Horizon mod and the ULTRAKILL plugin"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

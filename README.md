@@ -27,7 +27,7 @@ Work is tracked in the GitHub issue tree under the [Playable on Linux milestone]
 | [docs/todo.md](docs/todo.md) | Open work, what to do and why |
 | [docs/refs.md](docs/refs.md) | Citation registry for every outside fact |
 
-Agent instructions live in [AGENTS.md](AGENTS.md). Project skills live under `.opencode/skills/`. The documentation and skill structure takes its cues from xspe [XSPE].
+Agent instructions live in [AGENTS.md](AGENTS.md). Project skills live under `.opencode/skills/`. The shared protocol types and fixtures live under `protocol/`, documented in [protocol/README.md](protocol/README.md). The documentation and skill structure takes its cues from xspe [XSPE].
 
 ## License
 

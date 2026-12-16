@@ -3,7 +3,7 @@
 
 This repository is a native Horizon mod that plays Minecraft 26.3 as V1 from ULTRAKILL. A hidden local ULTRAKILL process supplies V1's movement, weapons and HUD. Read [README.md](README.md) for the document index and [docs/design.md](docs/design.md) for the architecture.
 
-The project is in the documentation phase. No mod code exists yet.
+The project is in its early phase. The shared protocol types exist under `protocol/`; the game mod and plugin do not yet.
 
 ## Rules
 
@@ -28,6 +28,7 @@ The project is in the documentation phase. No mod code exists yet.
 | Direction, scope and principles | `docs/direction.md` |
 | Architecture and decisions log | `docs/design.md` |
 | Wire protocol contract | `docs/protocol.md` |
+| Shared protocol types and fixtures | `protocol/` (`README.md`, `fixtures/`, `rust/`, `csharp/`) |
 | Horizon platform notes | `docs/horizon.md` |
 | UKPassthrough reference notes | `docs/upstream.md` |
 | Linux plan and local Proton setup | `docs/linux.md` |
@@ -57,7 +58,14 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 python3 tools/ci/check_docs.py --strict
 ```
 
-When code lands, add its build, test and lint commands here. The native runtime probe builds against the pinned Horizon SDK; its check and run are recorded in [docs/testing.md](docs/testing.md#test-levels) and [docs/horizon.md](docs/horizon.md#processes-and-sockets).
+When code lands, add its build, test and lint commands here. Protocol changes run both halves:
+
+```sh
+cd protocol/rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+dotnet run --project protocol/csharp/UKMC.Protocol.Tests
+```
+
+The native runtime probe builds against the pinned Horizon SDK; its check and run are recorded in [docs/testing.md](docs/testing.md#test-levels) and [docs/horizon.md](docs/horizon.md#processes-and-sockets).
 
 ## Skills
 

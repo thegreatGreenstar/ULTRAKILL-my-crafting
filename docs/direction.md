@@ -29,7 +29,7 @@ Play Minecraft 26.3 on Horizon as V1 from ULTRAKILL with the real game's movemen
 | Debug probes | Yes, `probes/native-runtime/` and `probes/ultrakill-plugin/` | Opt-in extras inside the main project, never shipped. Each probe builds alone so one broken feature does not hide the rest. |
 | Native Horizon mod crate | A runtime probe in `probes/native-runtime/` | Minimal mod that builds and loads, then overlay and HUD, then the full V1 link |
 | ULTRAKILL BepInEx plugin | No | Companion half that serves input and state and returns the picture |
-| Protocol | Contract in [docs/protocol.md](protocol.md), no code | Versioned types, round-trip tests, fake peers and the link implementation |
+| Protocol | Contract in [docs/protocol.md](protocol.md), Rust and C# types with shared fixtures in `protocol/` | Fake peers, link implementation and frame transport |
 | Linux support | No | First priority: native Horizon plus Proton ULTRAKILL |
 | Windows support | No | Kept working after Linux works |
 | Parity with UKPassthrough | No | Feature list tracked in [docs/todo.md](todo.md) |
