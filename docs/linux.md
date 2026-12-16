@@ -144,6 +144,8 @@ attack fired: Revolver.Click
 
 The plugin found the rendezvous file through `Z:\dev\shm`, both sides negotiated protocol 1, the mod sent `forward`, `weapon_1` and `fire`, and the plugin's virtual Input System devices moved V1 from z=170.85 to z=178.31 at 8.25 blocks/s and produced an actual revolver shot. The mod received 59 `state` messages. This also matches upstream's direction of travel: the Minecraft side owns mode and input, and the ULTRAKILL side reports the camera, as [upstream.md](upstream.md) describes.
 
+The run was repeated with Horizon held as the active window, because the first run left ULTRAKILL active. A KWin script activated Horizon at 17:14:33 and reasserted it on any focus change. It logged no reassertion, and KWin reported `ACTIVE horizon | Horizon` at 17:14:42, while the input script ran from 17:14:36.9 to 17:14:38.9. The plugin reported `focus focused=True playing=True`, the native half sent `forward`, `weapon_1` and `fire`, V1 moved from z=170.849991 to z=174.6119, and the revolver fired. ULTRAKILL did not take the foreground from Horizon during the run.
+
 Limits of the proof:
 
 * It uses the TCP transport. The shared frame mapping and the picture path are not exercised, and issue #21 owns the frame proof.
@@ -178,6 +180,8 @@ _NET_ACTIVE_WINDOW(WINDOW): window id # 0x5600001   (the game, after the restore
 Even with ULTRAKILL minimized and the Steam window active, Wine returned the game window from `GetForegroundWindow`. `InputFeeder.InForeground()` therefore answers true whenever the game has a Wine window, whichever native window owns the desktop focus. It cannot decide who owns input on Linux. `SetWindowPos` returns true and does not change the answer: Win32 orders Wine's own windows, and the native Wayland Horizon window is outside that order.
 
 The shipped plugin makes no Win32 window call. Focus comes from the mod's `focus` message, which the protocol defines and the link proof exercised, and `Input.FocusSource` (`mod` by default, `always` to force input on) is the fallback where the signal is unavailable. The virtual keyboard and mouse stay, with `InputSettings.BackgroundBehavior.IgnoreFocus` so they keep working while Horizon has focus.
+
+The production input loop that consumes the policy is issue #18. Until it lands, the link probe is the runtime evidence that injected input reaches V1 under Proton, and the policy is covered by the plugin core tests rather than by a wired feeder.
 
 ## Packages
 
