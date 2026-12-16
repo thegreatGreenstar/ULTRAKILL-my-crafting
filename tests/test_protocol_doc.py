@@ -234,6 +234,16 @@ class ProtocolDocTests(unittest.TestCase):
         self.assertEqual(max_stride, ((128 + max_total + 63) // 64) * 64)
         self.assertEqual(max_segment, 128 + 3 * max_stride)
 
+    def test_r8_row_padding_is_in_slot_sizing_and_validation(self):
+        self.assertIn("align4(width_max) * height_max", self.text)
+        self.assertIn("`stride` is `align4(width * bytes_per_pixel)`", self.text)
+        self.assertIn("0 to 9007199254740991", self.text)
+        width_max, height_max = 1023, 576
+        color = width_max * height_max * 4
+        stain = ((width_max + 3) & ~3) * height_max
+        self.assertLess(color + stain, 4194304)
+        self.assertNotEqual(stain, width_max * height_max)
+
 
 if __name__ == "__main__":
     unittest.main()
