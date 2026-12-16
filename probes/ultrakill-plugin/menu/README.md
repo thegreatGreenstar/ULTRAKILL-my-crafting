@@ -59,7 +59,7 @@ Check in this order:
 2. Is the scene name still `Main Menu`? The probe logs `menu probe awake, scene=`. The scene can be renamed.
 3. Is the root Canvas still named `Canvas`? Find the root objects in the scene and compare.
 4. Does `RawImage` still draw under that Canvas? A game update could add a higher Canvas that covers it. In that case inject into the higher Canvas or set an explicit `sortingOrder`.
-5. Is `Update` running? If the periodic `alive` line never appears, the game stopped delivering Unity messages to added behaviours. The frame probe shows the Harmony workaround.
+5. Does the injection still happen from the `sceneLoaded` callback? Do not expect the periodic `alive` line: ULTRAKILL does not deliver `Update` to dynamically added behaviours, which is why the frame probe uses a Harmony patch. The `pattern injected` line is the one that matters.
 
 ## Observed result
 
