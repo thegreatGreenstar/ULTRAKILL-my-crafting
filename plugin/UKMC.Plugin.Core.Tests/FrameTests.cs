@@ -511,7 +511,6 @@ internal static class FrameTests
         };
         string[] forbidden =
         {
-            "DllImport",
             "kernel32",
             "user32",
             "CreateFileMapping",

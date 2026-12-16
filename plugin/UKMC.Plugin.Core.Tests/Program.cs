@@ -16,6 +16,29 @@ internal static class Program
             return 0;
         }
 
+        if (args.Length >= 2 && args[0] == "--fake-horizon")
+        {
+            string transport = "shm";
+            int frames = 5;
+            for (int index = 2; index + 1 < args.Length; index += 2)
+            {
+                if (args[index] == "--transport")
+                {
+                    transport = args[index + 1];
+                }
+                else if (args[index] == "--frames")
+                {
+                    frames = int.Parse(args[index + 1], System.Globalization.CultureInfo.InvariantCulture);
+                }
+                else
+                {
+                    throw new System.ArgumentException("unknown option " + args[index]);
+                }
+            }
+
+            return FakeHorizonRun.Run(args[1], transport, frames);
+        }
+
         Run("identity is stable", IdentityIsStable);
         Run("transport names round-trip", TransportNamesRoundTrip);
         Run("defaults validate", DefaultsValidate);

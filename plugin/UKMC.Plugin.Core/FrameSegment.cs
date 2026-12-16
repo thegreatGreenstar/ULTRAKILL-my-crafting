@@ -8,6 +8,7 @@
 using System;
 using System.IO;
 using System.IO.MemoryMappedFiles;
+using System.Runtime.InteropServices;
 using System.Threading;
 using UKMC.Protocol;
 
@@ -23,27 +24,30 @@ namespace UKMC.Plugin
     /// </summary>
     public sealed class FrameSegment : IDisposable
     {
+        private readonly FrameLimits limits;
+        private readonly ulong segmentSize;
         private readonly FileStream stream;
         private readonly MemoryMappedFile mapping;
         private readonly MemoryMappedViewAccessor view;
-        private readonly FrameLimits limits;
-        private readonly ulong segmentSize;
+        private readonly bool unixMapping;
         private bool pointerAcquired;
         private unsafe byte* pointer;
         private bool disposed;
 
         private FrameSegment(
+            FrameLimits limits,
+            ulong segmentSize,
             FileStream stream,
             MemoryMappedFile mapping,
             MemoryMappedViewAccessor view,
-            FrameLimits limits,
-            ulong segmentSize)
+            bool unixMapping)
         {
+            this.limits = limits;
+            this.segmentSize = segmentSize;
             this.stream = stream;
             this.mapping = mapping;
             this.view = view;
-            this.limits = limits;
-            this.segmentSize = segmentSize;
+            this.unixMapping = unixMapping;
         }
 
         /// <summary>The mapped size in bytes.</summary>
@@ -64,6 +68,13 @@ namespace UKMC.Plugin
         /// <paramref name="expected"/> carries the session id and the
         /// <c>welcome.frame</c> stride and size, so a mapping for another
         /// session or a replaced file fails before the mailbox is trusted.
+        ///
+        /// On Unix the file is opened with <c>O_NOFOLLOW</c> and mapped
+        /// directly, so a planted symlink is refused and no advisory lock is
+        /// taken. Pages are excluded from core dumps and locked when the
+        /// memory limit allows. On Windows the mapping is opened through a
+        /// <see cref="FileStream"/>, which is the path the BepInEx host under
+        /// Proton uses.
         /// </summary>
         public static FrameSegment Open(
             string path,
@@ -92,68 +103,27 @@ namespace UKMC.Plugin
                     + " differs from welcome " + limits.SlotStride);
             }
 
-            var stream = new FileStream(
-                path,
-                FileMode.Open,
-                FileAccess.ReadWrite,
-                FileShare.ReadWrite);
-            MemoryMappedFile mapping = null;
-            MemoryMappedViewAccessor view = null;
-            try
+            long length = new FileInfo(path).Length;
+            if ((ulong)length != expected.SegmentSize)
             {
-                if ((ulong)stream.Length != expected.SegmentSize)
-                {
-                    throw ProtocolException.FrameInvalid(
-                        "segment file is " + stream.Length + " bytes, expected "
-                        + expected.SegmentSize);
-                }
-
-                mapping = MemoryMappedFile.CreateFromFile(
-                    stream,
-                    null,
-                    (long)expected.SegmentSize,
-                    MemoryMappedFileAccess.ReadWrite,
-                    HandleInheritability.None,
-                    true);
-                view = mapping.CreateViewAccessor(
-                    0,
-                    (long)expected.SegmentSize,
-                    MemoryMappedFileAccess.ReadWrite);
-
-                var prefix = new byte[FrameConstants.Slot0Offset];
-                view.ReadArray(0, prefix, 0, prefix.Length);
-                FrameValidation.ValidateSegmentPrefix(prefix, expected);
-
-                var segment = new FrameSegment(
-                    stream,
-                    mapping,
-                    view,
-                    new FrameLimits
-                    {
-                        WidthMax = limits.WidthMax,
-                        HeightMax = limits.HeightMax,
-                        MaxPlanes = limits.MaxPlanes,
-                        SlotStride = limits.SlotStride,
-                    },
-                    expected.SegmentSize);
-                segment.AcquirePointer();
-                return segment;
+                throw ProtocolException.FrameInvalid(
+                    "segment file is " + length + " bytes, expected "
+                    + expected.SegmentSize);
             }
-            catch
+
+            var copy = new FrameLimits
             {
-                if (view != null)
-                {
-                    view.Dispose();
-                }
-
-                if (mapping != null)
-                {
-                    mapping.Dispose();
-                }
-
-                stream.Dispose();
-                throw;
+                WidthMax = limits.WidthMax,
+                HeightMax = limits.HeightMax,
+                MaxPlanes = limits.MaxPlanes,
+                SlotStride = limits.SlotStride,
+            };
+            if (Environment.OSVersion.Platform == PlatformID.Unix)
+            {
+                return OpenUnix(path, expected, copy, length);
             }
+
+            return OpenWindows(path, expected, copy, length);
         }
 
         /// <summary>Read the mailbox word with acquire ordering.</summary>
@@ -253,8 +223,8 @@ namespace UKMC.Plugin
 
             this.ThrowIfDisposed();
             var image = new byte[this.SlotStride];
-            this.view.ReadArray(
-                (long)(FrameConstants.Slot0Offset + slot * this.SlotStride),
+            this.ReadBytes(
+                FrameConstants.Slot0Offset + slot * this.SlotStride,
                 image,
                 0,
                 image.Length);
@@ -265,7 +235,17 @@ namespace UKMC.Plugin
         public void Flush()
         {
             this.ThrowIfDisposed();
-            this.view.Flush();
+            if (this.view != null)
+            {
+                this.view.Flush();
+            }
+            else
+            {
+                unsafe
+                {
+                    UnixMsync((IntPtr)this.pointer, (UIntPtr)this.segmentSize, 4);
+                }
+            }
         }
 
         public void Dispose()
@@ -275,20 +255,151 @@ namespace UKMC.Plugin
                 return;
             }
 
-            if (this.pointerAcquired)
+            if (this.unixMapping)
             {
-                this.view.SafeMemoryMappedViewHandle.ReleasePointer();
-                this.pointerAcquired = false;
                 unsafe
                 {
-                    this.pointer = null;
+                    if (this.pointer != null)
+                    {
+                        UnixMunmap((IntPtr)this.pointer, (UIntPtr)this.segmentSize);
+                        this.pointer = null;
+                    }
                 }
             }
+            else
+            {
+                if (this.pointerAcquired)
+                {
+                    this.view.SafeMemoryMappedViewHandle.ReleasePointer();
+                    this.pointerAcquired = false;
+                    unsafe
+                    {
+                        this.pointer = null;
+                    }
+                }
 
-            this.view.Dispose();
-            this.mapping.Dispose();
-            this.stream.Dispose();
+                this.view.Dispose();
+                this.mapping.Dispose();
+                this.stream.Dispose();
+            }
+
             this.disposed = true;
+        }
+
+        private static FrameSegment OpenUnix(
+            string path,
+            SegmentExpectations expected,
+            FrameLimits limits,
+            long length)
+        {
+            int descriptor = UnixOpen(path, OpenReadWrite | OpenNoFollow);
+            if (descriptor < 0)
+            {
+                throw new IOException(
+                    "open " + path + " failed with errno " + Marshal.GetLastWin32Error());
+            }
+
+            try
+            {
+                IntPtr address = UnixMmap(
+                    IntPtr.Zero,
+                    (UIntPtr)(ulong)length,
+                    ProtRead | ProtWrite,
+                    MapShared,
+                    descriptor,
+                    IntPtr.Zero);
+                if (address == new IntPtr(-1))
+                {
+                    throw new IOException(
+                        "mmap " + path + " failed with errno " + Marshal.GetLastWin32Error());
+                }
+
+                // Keep the mapping out of core dumps and, when the limit
+                // allows, out of swap. Both are best effort: mlock fails on a
+                // low RLIMIT_MEMLOCK and the frames still work.
+                UnixMadvise(address, (UIntPtr)(ulong)length, MadvDontDump);
+                UnixMlock(address, (UIntPtr)(ulong)length);
+
+                var segment = new FrameSegment(limits, expected.SegmentSize, null, null, null, true);
+                unsafe
+                {
+                    segment.pointer = (byte*)address;
+                }
+
+                try
+                {
+                    segment.ValidatePrefix(expected);
+                    return segment;
+                }
+                catch
+                {
+                    segment.Dispose();
+                    throw;
+                }
+            }
+            finally
+            {
+                UnixClose(descriptor);
+            }
+        }
+
+        private static FrameSegment OpenWindows(
+            string path,
+            SegmentExpectations expected,
+            FrameLimits limits,
+            long length)
+        {
+            var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.ReadWrite,
+                FileShare.ReadWrite);
+            MemoryMappedFile mapping = null;
+            MemoryMappedViewAccessor view = null;
+            try
+            {
+                mapping = MemoryMappedFile.CreateFromFile(
+                    stream,
+                    null,
+                    length,
+                    MemoryMappedFileAccess.ReadWrite,
+                    HandleInheritability.None,
+                    true);
+                view = mapping.CreateViewAccessor(
+                    0,
+                    length,
+                    MemoryMappedFileAccess.ReadWrite);
+
+                var prefix = new byte[FrameConstants.Slot0Offset];
+                view.ReadArray(0, prefix, 0, prefix.Length);
+                FrameValidation.ValidateSegmentPrefix(prefix, expected);
+
+                var segment = new FrameSegment(limits, expected.SegmentSize, stream, mapping, view, false);
+                segment.AcquirePointer();
+                return segment;
+            }
+            catch
+            {
+                if (view != null)
+                {
+                    view.Dispose();
+                }
+
+                if (mapping != null)
+                {
+                    mapping.Dispose();
+                }
+
+                stream.Dispose();
+                throw;
+            }
+        }
+
+        private void ValidatePrefix(SegmentExpectations expected)
+        {
+            var prefix = new byte[FrameConstants.Slot0Offset];
+            this.ReadBytes(0, prefix, 0, prefix.Length);
+            FrameValidation.ValidateSegmentPrefix(prefix, expected);
         }
 
         private void WriteSlot(byte slot, byte[] image)
@@ -300,11 +411,27 @@ namespace UKMC.Plugin
             }
 
             this.ThrowIfDisposed();
-            this.view.WriteArray(
-                (long)(FrameConstants.Slot0Offset + slot * this.SlotStride),
+            this.WriteBytes(
+                FrameConstants.Slot0Offset + slot * this.SlotStride,
                 image,
                 0,
                 image.Length);
+        }
+
+        private void ReadBytes(long offset, byte[] buffer, int start, int count)
+        {
+            unsafe
+            {
+                Marshal.Copy((IntPtr)(this.pointer + offset), buffer, start, count);
+            }
+        }
+
+        private void WriteBytes(long offset, byte[] buffer, int start, int count)
+        {
+            unsafe
+            {
+                Marshal.Copy(buffer, start, (IntPtr)(this.pointer + offset), count);
+            }
         }
 
         private void AcquirePointer()
@@ -326,5 +453,41 @@ namespace UKMC.Plugin
                 throw new ObjectDisposedException(nameof(FrameSegment));
             }
         }
+
+        private const int OpenReadWrite = 2;
+
+        // Linux O_NOFOLLOW: a final-component symlink is an error instead of a redirect.
+        private const int OpenNoFollow = 0x20000;
+        private const int ProtRead = 1;
+        private const int ProtWrite = 2;
+        private const int MapShared = 1;
+        private const int MadvDontDump = 16;
+
+        [DllImport("libc", EntryPoint = "open", SetLastError = true)]
+        private static extern int UnixOpen(string path, int flags);
+
+        [DllImport("libc", EntryPoint = "close", SetLastError = true)]
+        private static extern int UnixClose(int descriptor);
+
+        [DllImport("libc", EntryPoint = "mmap", SetLastError = true)]
+        private static extern IntPtr UnixMmap(
+            IntPtr address,
+            UIntPtr length,
+            int protection,
+            int flags,
+            int descriptor,
+            IntPtr offset);
+
+        [DllImport("libc", EntryPoint = "munmap", SetLastError = true)]
+        private static extern int UnixMunmap(IntPtr address, UIntPtr length);
+
+        [DllImport("libc", EntryPoint = "madvise", SetLastError = true)]
+        private static extern int UnixMadvise(IntPtr address, UIntPtr length, int advice);
+
+        [DllImport("libc", EntryPoint = "mlock", SetLastError = true)]
+        private static extern int UnixMlock(IntPtr address, UIntPtr length);
+
+        [DllImport("libc", EntryPoint = "msync", SetLastError = true)]
+        private static extern int UnixMsync(IntPtr address, UIntPtr length, int flags);
     }
 }
