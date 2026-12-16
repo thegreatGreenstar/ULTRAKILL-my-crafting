@@ -30,5 +30,6 @@ Write a key in brackets in text, for example [UKP]. A key names one source at on
 * **[MS-FILEMAP]** Microsoft Learn, "CreateFileMappingA function (winbase.h)", accessed 2026-12-15. Licence: not stated. https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createfilemappinga
 * **[OPEN]** The man page `open(2)` in Linux man-pages, version 6.20 as installed here, accessed 2026-12-15. Licence: Linux man-pages verbatim-copy terms. https://man7.org/linux/man-pages/man2/open.2.html
 * **[MMAP]** The man page `mmap(2)` in Linux man-pages, version 6.20 as installed here, accessed 2026-12-15. Licence: Linux man-pages verbatim-copy terms. https://man7.org/linux/man-pages/man2/mmap.2.html
+* **[FLOCK]** The man page `flock(2)` in Linux man-pages, version 6.20 as installed here, accessed 2026-12-15. Licence: Linux man-pages verbatim-copy terms. https://man7.org/linux/man-pages/man2/flock.2.html
 * **[CWE]** MITRE, Common Weakness Enumeration, accessed 2026-12-15. Licence: not stated. https://cwe.mitre.org/
 * **[XSPE]** scarletnx/xspe, commit 33aba8803a94fee46c784e17b51bd220debf9d2b, accessed 2026-12-15. Licence: GPL-3.0-or-later. Used as a structural reference for documentation and agent skills only. https://github.com/scarletnx/xspe

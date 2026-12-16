@@ -26,6 +26,7 @@ The project is in the documentation phase. No mod code exists yet.
 | Project overview and document index | `README.md` |
 | Direction, scope and principles | `docs/direction.md` |
 | Architecture and decisions log | `docs/design.md` |
+| Wire protocol contract | `docs/protocol.md` |
 | Horizon platform notes | `docs/horizon.md` |
 | UKPassthrough reference notes | `docs/upstream.md` |
 | Linux plan and local Proton setup | `docs/linux.md` |
