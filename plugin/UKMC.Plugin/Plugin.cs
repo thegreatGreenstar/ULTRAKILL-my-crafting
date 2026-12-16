@@ -5,6 +5,7 @@ using System;
 using System.Reflection;
 using BepInEx;
 using BepInEx.Configuration;
+using BepInEx.Logging;
 using HarmonyLib;
 
 namespace UKMC.Plugin.BepInEx
@@ -22,18 +23,30 @@ namespace UKMC.Plugin.BepInEx
         /// <summary>The live plugin, for Harmony patches.</summary>
         internal static UkmcPlugin Instance { get; private set; }
 
+        /// <summary>The BepInEx log source, for code that has no plugin instance.</summary>
+        internal static ManualLogSource Log { get; private set; }
+
+        /// <summary>
+        /// The Harmony instance lives for the process, not the plugin object.
+        ///
+        /// BepInEx's plugin object is destroyed on a scene load while the process
+        /// keeps running, so a patch must not depend on the object or be removed
+        /// in its OnDestroy.
+        /// </summary>
+        internal static Harmony Harmony { get; private set; }
+
+        private static bool probeFired;
+
         private ConfigEntry<string> transport;
         private ConfigEntry<int> handshakeTimeoutMs;
         private ConfigEntry<int> reconnectDelayMs;
         private ConfigEntry<string> rendezvousDirectory;
         private ConfigEntry<bool> logProtocolRecords;
-        private Harmony harmony;
-        private bool probeFired;
-        private bool probeUnpatchPending;
 
         private void Awake()
         {
             Instance = this;
+            Log = Logger;
 
             // ULTRAKILL runs hidden behind Horizon's window, so it must keep
             // ticking while it does not have focus.
@@ -53,41 +66,34 @@ namespace UKMC.Plugin.BepInEx
                 return;
             }
 
-            this.harmony = new Harmony(PluginIdentity.Id);
-            this.harmony.PatchAll(typeof(CameraControllerLateUpdatePatch));
+            Harmony = new Harmony(PluginIdentity.Id);
+            MethodInfo target = AccessTools.Method(typeof(NewMovement), "Update");
+            if (target == null)
+            {
+                Logger.LogError("Harmony target not found: NewMovement.Update");
+                return;
+            }
+
+            Harmony.Patch(
+                target,
+                postfix: new HarmonyMethod(
+                    typeof(NewMovementUpdatePatch),
+                    nameof(NewMovementUpdatePatch.Postfix)));
 
             Logger.LogInfo(StartupReport.Format(options));
-            Logger.LogInfo("Harmony patch applied: CameraController.LateUpdate");
+            Logger.LogInfo("Harmony patch applied: " + target.DeclaringType.FullName + "." + target.Name);
+            foreach (MethodBase patched in Harmony.GetPatchedMethods())
+            {
+                Logger.LogInfo("Harmony owns: " + patched.DeclaringType.FullName + "." + patched.Name);
+            }
             if (options.LogProtocolRecords)
             {
                 Logger.LogInfo("protocol record logging is on");
             }
         }
 
-        private void Update()
-        {
-            if (!this.probeUnpatchPending)
-            {
-                return;
-            }
-
-            this.probeUnpatchPending = false;
-            MethodInfo target = AccessTools.Method(typeof(CameraController), "LateUpdate");
-            if (target != null && this.harmony != null)
-            {
-                this.harmony.Unpatch(target, HarmonyPatchType.Postfix, PluginIdentity.Id);
-                this.Logger.LogInfo("Harmony probe removed after its first call");
-            }
-        }
-
         private void OnDestroy()
         {
-            if (this.harmony != null)
-            {
-                this.harmony.UnpatchSelf();
-                this.harmony = null;
-            }
-
             if (Instance == this)
             {
                 Instance = null;
@@ -95,16 +101,15 @@ namespace UKMC.Plugin.BepInEx
         }
 
         /// <summary>Record the first call of the startup Harmony probe, once.</summary>
-        internal void NoteHarmonyProbeFired()
+        internal static void NoteHarmonyProbeFired()
         {
-            if (this.probeFired)
+            if (probeFired)
             {
                 return;
             }
 
-            this.probeFired = true;
-            this.probeUnpatchPending = true;
-            this.Logger.LogInfo("Harmony patch fired: CameraController.LateUpdate");
+            probeFired = true;
+            Log.LogInfo("Harmony patch fired: NewMovement.Update");
         }
 
         private void BindConfig()

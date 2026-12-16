@@ -81,7 +81,9 @@ Observed on 2026-12-16 with BepInEx 5.4.2305 under Proton: BepInEx loaded `UKMC 
 UKMC ULTRAKILL plugin 0.1.0 loaded; protocol 1..1; transport auto; control Horizon rendezvous; handshake timeout 5000 ms
 ```
 
-The Harmony patch on `CameraController.LateUpdate` applied. Its first call was not observed in the automated launch, so firing is unverified until an interactive run.
+The Harmony postfix on `NewMovement.Update` applied and fired within 15 seconds of launch, shown by the log line `Harmony patch fired: NewMovement.Update`.
+
+The plugin follows the ULTRAKILL modding guide's BepInEx conventions [UMOD] and BepInEx's logging guidance [BEPINEX-DOCS]: a unique plugin GUID, setup in `Awake`, and every message through the plugin's `ManualLogSource` with a level. Harmony patch methods are static and keep their state in static fields [HARMONY-DOCS], because BepInEx's plugin object is destroyed on a scene load while the process keeps running. Unity calls `Awake`, `Start`, `Update` and `LateUpdate` in its documented order [UNITY-MANUAL]. The guide recommends netstandard2.1 for ULTRAKILL plugins [UMOD], while this project targets .NET Framework 4.7.2 as issue #15 specifies, matching UKPassthrough [UKP]. Both targets are proven to load under the local BepInEx 5.4.2305: the probes on netstandard2.1 and this plugin on net472.
 
 The cross-process link already runs over loopback TCP, so the protocol direction does not depend on Windows.
 

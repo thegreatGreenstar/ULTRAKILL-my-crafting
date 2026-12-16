@@ -188,6 +188,8 @@ Horizon caps the level at `info!` today and has no per-mod filter. `debug!` and 
 
 Horizon hooks take `&self` and must be `Send + Sync`. State goes behind a `Mutex` or atomics. Render hooks run on the render thread, tick hooks on the game thread. Link I/O runs on worker threads and publishes snapshots that `client_tick_post` and `gui_render_post` read. A probe at commit dd042ad proved a worker thread, a loopback TCP connection and a child process inside a native mod on Linux, so the worker-thread pattern has a runtime proof [HORIZON-API]. The details are in [docs/horizon.md](horizon.md#processes-and-sockets).
 
+On the plugin side, BepInEx's plugin object is destroyed on a scene load while the process keeps running, so Harmony patch methods are static and keep their state in static fields rather than on the plugin instance [HARMONY-DOCS]. The link thread and any process-wide state follow the same rule.
+
 ## Decisions log
 
 | Date | Decision | Reason |
