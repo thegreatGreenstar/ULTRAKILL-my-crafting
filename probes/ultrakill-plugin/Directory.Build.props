@@ -9,12 +9,6 @@
     <IsPackable>false</IsPackable>
     <IsPublishable>false</IsPublishable>
     <ProbesEnabled Condition="'$(ProbesEnabled)' == ''">$(UKMC_PROBES)</ProbesEnabled>
-    <!-- This repository uses SHA-256 git objects, which the .NET Git build
-         tasks cannot read. The probes need no source-link information. -->
-    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
-    <EnableSourceLink>false</EnableSourceLink>
-    <PublishRepositoryUrl>false</PublishRepositoryUrl>
-    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
   <Target Name="ProbeOptIn" BeforeTargets="Build" Condition="'$(ProbesEnabled)' != '1'">

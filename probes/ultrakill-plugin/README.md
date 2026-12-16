@@ -41,6 +41,8 @@ These are the same for both probes and are not a substitute for each probe's REA
 
 ## Building and deploying
 
+The probes target the .NET 11 SDK pinned in [global.json](global.json). .NET 11 handles this repository's SHA-256 git objects, which older SDKs reject before compilation. If `dotnet --version` reports an older SDK, install 11 or put it first on `PATH`.
+
 Both probes take the two paths from environment variables, so nothing machine-specific is committed:
 
 ```sh
