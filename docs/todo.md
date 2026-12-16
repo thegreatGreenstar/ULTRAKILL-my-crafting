@@ -4,6 +4,7 @@
 ## Index
 
 * [How this works](#how-this-works)
+* [What an issue must contain](#what-an-issue-must-contain)
 * [Milestone: Playable on Linux](#milestone-playable-on-linux)
 * [Area 1: Research](#area-1-research)
 * [Area 2: Horizon mod](#area-2-horizon-mod)
@@ -16,6 +17,20 @@
 The GitHub issue tracker is the source of truth for work items. The tree is tracked in the `Playable on Linux` milestone with native sub-issues. Each issue states its own goal and acceptance checks. Design rationale and decisions stay in [docs/direction.md](direction.md) and [docs/design.md](design.md), and the Linux findings stay in [docs/linux.md](linux.md).
 
 When an issue closes, update this page. When a new area or task is needed, open an issue under the right parent instead of growing this page.
+
+## What an issue must contain
+
+An issue is a self-contained brief. The session that implements it should not have to redo the research or guess at the environment, so the issue carries everything needed to implement and prove the work. It does not carry the implementation itself.
+
+Before an issue is opened, gather and check:
+
+* **References.** The exact upstream files, API docs, versions or commits the work depends on, as links, with a key in [docs/refs.md](refs.md) for each outside fact. Say which part of each source matters, so the implementer can read the reference outright instead of searching for it.
+* **Research.** What earlier probes, issues or sessions already found, with the commands and output that support it. An open question is labelled as one, with the sources to read to answer it.
+* **On-device data, only when the work needs it.** The useful paths, versions, build ids, launch options and commands observed on the machine, redacted so no personal identifying information remains (no account or user names, hostnames, tokens or absolute home paths), passed as options or environment variables and never hardcoded.
+* **The plan.** The order of steps, and for each step what to build and where it lives in the tree.
+* **How to prove it.** Acceptance checks with the command or observation that shows each one passes, plus the checks in [testing.md](testing.md) that apply.
+
+Double-check the plan against Horizon mod best practice in [horizon.md](horizon.md) and the Horizon SDK, against the upstream behaviour in [upstream.md](upstream.md), and against any other source the work touches. Record what each check changed in the plan.
 
 ## Milestone: Playable on Linux
 
@@ -67,8 +82,6 @@ Parent: [Protocol and transport: versioned local link between mod and plugin (#2
 
 | Issue | What it adds |
 | --- | --- |
-| [#21](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/21) | Frame transport decision |
-| [#22](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/22) | `docs/protocol.md` with framing, handshake, messages and frame format |
 | [#23](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/23) | Protocol types and round-trip tests on both sides |
 | [#24](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/24) | Fake Horizon and fake ULTRAKILL peers |
 

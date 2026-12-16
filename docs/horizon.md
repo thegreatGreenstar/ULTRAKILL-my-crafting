@@ -88,7 +88,7 @@ WGSL render pipelines (`register_render_pipelines`, `assets/<ns>/shaders/pipelin
 
 * Creating, updating and freeing need `&mut dyn ClientHost`, so call them from `client_tick_post` or another `&mut` host hook, not from a draw hook.
 * A draw hook receives `&dyn ClientHost`, so it can only draw textures created earlier.
-* Limits, from the API and measured in the probe: longest side 1024 pixels (`TooLarge` at 1025), 4 MiB of pixels per mod (a 1024x1024 image exactly fills it and the next 1x1 is `OverBudget`), and 1024 images (the 1025th 1x1 is `OverBudget`). A 64x64 image leaves `images=1023 bytes=4177920`.
+* Limits, from the API and measured in the probe: longest side 1024 pixels (`TooLarge` at 1025), 4 MiB of RGBA pixel data per mod (4194304 bytes, a 1024x1024 image exactly fills it and the next 1x1 is `OverBudget`), and 1024 images (the 1025th 1x1 is `OverBudget`). A 64x64 image leaves `images=1023 bytes=4177920`.
 * The page is 2112x1056 texels, two halves of 1056x1056, one per mod. The page can refuse an image before the byte budget does: 528 images of 1x1024 fill a half and the 529th is `NoSlot`, with `bytes=2031616` of the byte budget still free.
 * Cost: a 1024x576 update, a 16:9 frame, took 50 to 60 microseconds after warm-up in a debug build on the development machine, and a GUI sprite draw 2 to 3 microseconds. This is CPU-side copy and upload time, not a GPU frame time.
 * A 1920x1080 RGBA frame is 8.3 MB and cannot be held at once. 1024x576 RGBA is 2.36 MB and fits in one texture. Downscaling ULTRAKILL's output or tiling are the options.
@@ -205,5 +205,4 @@ Separately, the game has a local control socket for AI agents described in `docs
 
 * Whether `CameraDrawContext::sprite` can ever resolve a dynamic texture at runtime. Its doc comment says it takes the game's 2D atlas, and the probe could not trigger `block_screen_effect_draw` without a fire, water or block effect. *(unverified)*
 * Whether the probe behaves the same when loaded as a launcher-built native mod. The launcher installed here is 0.2.109, which refuses the Dec 13 SDK (`calls.json: unknown asset kind "calls"`). A launcher built from the pinned checkout (0.2.0) gets through the prebuilt-game check and compiles the mod, but against the installed 7ec3f5b build, whose API is older than the pinned dd042ad checkout: it has no `MouseGrabPreEvent`, `mouse_grab_pre`, `mouse_grabbed` or `mapping_physical_down`, so the probe cannot build there. No installed Horizon matches the SDK the mod pins. The probe ran through the in-repo host example, and the mod crate was checked against the pinned SDK source instead.
-* Whether `player_turn` fires while a mod screen is open. *(unverified)*
 * How to render a full-window picture within the 1024 pixel and 4 MiB dynamic texture limits. See [docs/design.md](design.md).

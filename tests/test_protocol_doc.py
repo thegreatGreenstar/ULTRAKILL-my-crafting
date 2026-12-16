@@ -244,6 +244,55 @@ class ProtocolDocTests(unittest.TestCase):
         self.assertLess(color + stain, 4194304)
         self.assertNotEqual(stain, width_max * height_max)
 
+    def test_air_is_reserved_block_id(self):
+        self.assertIn("Block id 0 is air", self.text)
+        self.assertIn("never sent in a `block_def`", self.text)
+        self.assertIn("at most one is 0 for air", self.text)
+
+    def test_version_mismatch_carries_structured_range(self):
+        rows = table_after(self.lines, "Either side may send an error.")
+        fields = {row[0].strip("`"): row for row in rows[2:]}
+        self.assertIn("min", fields)
+        self.assertIn("max", fields)
+        self.assertIn("unsupported_version", fields["min"][2])
+        self.assertIn("unsupported_version", fields["max"][2])
+
+    def test_switch_requests_are_serialized(self):
+        self.assertIn("at most one `switch` request at a time", self.text)
+        self.assertIn("switch_to_steve", self.text)
+        self.assertIn("Switch acknowledgement timeout", self.constants())
+
+    def test_frame_id_may_have_gaps(self):
+        self.assertIn("may have gaps", self.text)
+        self.assertNotIn("starts at 1 and increases by 1", self.text)
+
+    def test_slot_stride_minimum_matches_formula(self):
+        rows = table_after(self.lines, "The `frame` object always contains these fields:")
+        stride = next(row for row in rows[2:] if row[0].strip("`") == "slot_stride")
+        minimum = int(re.match(r"^(\d+)", stride[2]).group(1))
+        smallest_payload = 1 * 1 * 4
+        self.assertEqual(minimum, ((128 + smallest_payload + 63) // 64) * 64)
+        self.assertEqual(minimum, 192)
+
+    def test_plane_count_is_bounded_by_max_planes(self):
+        self.assertIn("a `plane_count` above `max_planes`", self.text)
+        self.assertIn("| `max_planes` | uint8 | 1 to 3 |", self.text)
+
+    def test_world_positions_are_f64(self):
+        self.assertGreaterEqual(self.text.count("finite f64"), 5)
+        self.assertNotIn("finite floats, each -30000000", self.text)
+        self.assertNotIn("yaw and pitch inside -360000 to 360000", self.text)
+
+    def test_segment_header_is_validated_before_the_mailbox(self):
+        self.assertIn("layout_version = 1", self.text)
+        self.assertIn("both are 1 in protocol version 1", self.text)
+        self.assertIn("Bytes 68 to 127 must be zero", self.text)
+        self.assertIn("decoded in pairs", self.text)
+
+    def test_conditional_fields_are_exact(self):
+        self.assertIn("must be present exactly when its condition holds", self.text)
+        self.assertIn("A known field present when its condition does not hold is a protocol error", self.text)
+
 
 if __name__ == "__main__":
     unittest.main()
