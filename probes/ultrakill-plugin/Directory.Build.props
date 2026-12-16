@@ -1,0 +1,23 @@
+<!-- SPDX-License-Identifier: MIT -->
+<Project>
+  <!--
+    The probes are part of the main project but are not built by default.
+    They are excluded from CI and from the mod build. Activate one by
+    setting UKMC_PROBES=1 when building that probe's directory.
+  -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsPublishable>false</IsPublishable>
+    <ProbesEnabled Condition="'$(ProbesEnabled)' == ''">$(UKMC_PROBES)</ProbesEnabled>
+    <!-- This repository uses SHA-256 git objects, which the .NET Git build
+         tasks cannot read. The probes need no source-link information. -->
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <EnableSourceLink>false</EnableSourceLink>
+    <PublishRepositoryUrl>false</PublishRepositoryUrl>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+
+  <Target Name="ProbeOptIn" BeforeTargets="Build" Condition="'$(ProbesEnabled)' != '1'">
+    <Error Text="This probe is disabled by default. Set UKMC_PROBES=1 to build it." />
+  </Target>
+</Project>

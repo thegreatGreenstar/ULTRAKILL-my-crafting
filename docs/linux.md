@@ -54,6 +54,8 @@ A scan of the 0.2.0 plugin sources under `uk/` found only three C# files with Wi
 
 Everything else is neutral C#/.NET, Unity and BepInEx code. Log paths use `Paths.BepInExRootPath`. The link uses `TcpClient` WebSocket in `uk/src/WebSocketClient.cs` and `Link.cs`. The project file has Windows build paths only.
 
+BepInEx injects through the game directory's `winhttp.dll` and `doorstop_config.ini`, with `WINEDLLOVERRIDES="winhttp,version=n,b"`. Doorstop resolves its target assembly against the game directory, so the profile's BepInEx must be reachable there. A symlink from the game directory to the profile's `BepInEx` worked. The standalone probes in `probes/ultrakill-plugin/` prove the chain.
+
 The cross-process link already runs over loopback TCP, so the protocol direction does not depend on Windows.
 
 ## The Horizon side
