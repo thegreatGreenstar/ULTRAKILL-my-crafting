@@ -67,7 +67,7 @@ token handshake            PASS  bound 127.0.0.1, wrong token DENY, right token 
 | Exchange `st_dev`, `st_ino`, size over the authenticated channel | Two mount namespaces can show one path as different files | CWE-367 | Identity change proven, handshake is design |
 | Validate magic, version, width, height, format, exact length, and the 4 MiB budget | The peer's metadata drives reads and uploads | CWE-190, CWE-125, CWE-787 | Proven on five malformed headers in the pre-v1 probe layout, version 1 parser pending |
 | Fixed mapping size, never truncate while mapped | A write past EOF raises SIGBUS [MMAP] | Resource lifetime | Proven |
-| Three-slot exchange mailbox with address-free atomics | No torn frame and no pointer in shared memory | CWE-362 | Proven in a two-process stress probe |
+| Three-slot exchange mailbox with address-free atomics | No torn frame and no pointer in shared memory | CWE-362 | Design, no probe yet |
 | Token authentication, `127.0.0.1` bind, length caps, timeouts | Loopback TCP is open to every local process | CWE-306, CWE-400 | Handshake model proven, implementation pending |
 | `MADV_DONTDUMP` and `mlock` when allowed | Keep the mapping out of core dumps and swap [MADVISE], [MLOCK] | CWE-770 | Proven, both flags visible in smaps |
 | Verify the backing is tmpfs, refuse a disk path | Frames must not cause SSD writeback | CWE-668 | Proven `TMPFS_MAGIC`, enforcement pending |
@@ -82,6 +82,7 @@ token handshake            PASS  bound 127.0.0.1, wrong token DENY, right token 
 * The mod and plugin implementation does not exist. Every row marked design is a requirement, not a result.
 * No fuzzing of the shared-memory parser. The Rust consumer should get a `cargo-fuzz` target and the C# producer a corpus of malformed frames.
 * The frame probe and `security_checks.py` use a pre-version-1 header layout (`UKMCFRM1`, 108 bytes, footer, bottom-up row origin 0). The version 1 layout in [docs/protocol.md](protocol.md) is not parsed or fuzzed by code yet.
+* The three-slot exchange mailbox and its atomics have no two-process stress probe. The evidence covers the shared file mapping and the pre-version-1 header, not the mailbox.
 * No penetration test of the control channel beyond the token model.
 * The Windows path is untested. There the mapping is a named pagefile-backed section [MS-FILEMAP] and the token story differs.
 * The multi-plane frame and the 4 MiB Horizon budget are not exercised.
@@ -90,4 +91,4 @@ token handshake            PASS  bound 127.0.0.1, wrong token DENY, right token 
 
 ## Verdict
 
-For what can be proven now, the design is better than upstream on the Linux boundary, peer authentication, path identity and torn-frame handling, and equal in the same-user trust model. It is not a finished implementation, and any stronger claim than the probe results would be unproven.
+For what can be proven now, the design is better than upstream on the Linux boundary, peer authentication and path identity. Its torn-frame handling is designed to be better but is not yet proven, and it is equal in the same-user trust model. It is not a finished implementation, and any stronger claim than the probe results would be unproven.
