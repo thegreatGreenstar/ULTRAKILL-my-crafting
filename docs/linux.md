@@ -6,6 +6,7 @@
 * [Upstream Linux state](#upstream-linux-state)
 * [Our Linux approach](#our-linux-approach)
 * [The ULTRAKILL plugin](#the-ultrakill-plugin)
+* [The link proof](#the-link-proof)
 * [The Horizon side](#the-horizon-side)
 * [Input and focus](#input-and-focus)
 * [Packages](#packages)
@@ -58,13 +59,77 @@ BepInEx injects through the game directory's `winhttp.dll` and `doorstop_config.
 
 The cross-process link already runs over loopback TCP, so the protocol direction does not depend on Windows.
 
+## The link proof
+
+On 2026-12-16 the version 1 link ran end to end on Linux with the real native Horizon mod on one side and the real BepInEx plugin under Proton on the other. The two probes are [probes/native-link](../probes/native-link/README.md) and [probes/ultrakill-plugin/link](../probes/ultrakill-plugin/link/README.md).
+
+Versions observed on the development machine that day: ULTRAKILL Steam build `22957324`, Unity `2022.3.29f1`, Proton `CachyOS-11.0-100`, BepInEx `5.4.23.5`, .NET SDK `11.0.101` for the plugin build, Horizon `nightly-2026-12-13` (`7ec3f5b`), rustc `1.99.1`, host Wine `11.23` for prefix maintenance.
+
+Build:
+
+```sh
+# plugin
+export ULTRAKILL_DIR=/path/to/ULTRAKILL
+export UKMC_PROFILE_DIR=/path/to/r2modman/profile/Default
+export UKMC_PROBES=1
+cd probes/ultrakill-plugin/link && dotnet build -c Release
+
+# native probe, which fetches the pinned SDK on the first run
+cd probes/native-link && cargo horizon-mod build && cargo build --release
+```
+
+The plugin DLL goes to `$UKMC_PROFILE_DIR/BepInEx/plugins/UKMC-Link/`. The native library is installed into the Horizon version the instance plays, as [probes/native-link](../probes/native-link/README.md) describes. Horizon starts with `horizon-launcher play --world "New World"` and ULTRAKILL with `steam -applaunch 1229490 --scene uk_construct`.
+
+The native transcript is `/dev/shm/ukmc-<uid>/native-proof.log`:
+
+```text
+UKMC_LINK mod listening port=36345 session=e98620b690b2bc164f25c8a8e7006241 pid=12385
+UKMC_LINK hello plugin=ukmc_link 0.1.0 game=ULTRAKILL 4.1 pid=340 protocol=1..1 transport=tcp
+UKMC_LINK handshake complete protocol=1 session=e98620b690b2bc164f25c8a8e7006241
+UKMC_LINK state seq=1 world=1 mode="v1" pos=[-41.15,-3.55,170.849991] vel=[0,0,0] ground=true
+UKMC_LINK sent input seq=1 action="forward"
+UKMC_LINK state seq=10 world=1 mode="v1" pos=[-41.15,-3.55,172.985825] vel=[0.0001436657,0,8.249738] ground=true
+UKMC_LINK sent input seq=2 action="weapon_1"
+UKMC_LINK sent input seq=3 action="fire"
+UKMC_LINK sent input seq=4 action=""
+UKMC_LINK done states=59 first_pos=[-41.15,-3.55,170.849991] last_pos=[-41.15,-3.52982879,178.3053]
+```
+
+The plugin transcript is `/dev/shm/ukmc-plugin-proof.log`:
+
+```text
+rendezvous port=36345 session=e98620b690b2bc164f25c8a8e7006241
+handshake complete session=e98620b690b2bc164f25c8a8e7006241
+world id=1 dimension=minecraft:overworld
+focus focused=True playing=True
+tick alive world=1 player=True camera=True cam=True rb=True collider=True
+state seq=1 pos=[-41.15,-3.55,170.849991]
+input seq=1 move=[0.0,1.0] actions=["forward"]
+input seq=2 move=[0.0,0.0] actions=["weapon_1"]
+input seq=3 move=[0.0,0.0] actions=["fire"]
+primary fire action is pressed weapon=Alternative Revolver Pierce(Clone) activated=True
+attack fired: Revolver.Shoot
+input seq=4 move=[0.0,0.0] actions=[]
+attack fired: Revolver.Click
+```
+
+The plugin found the rendezvous file through `Z:\dev\shm`, both sides negotiated protocol 1, the mod sent `forward`, `weapon_1` and `fire`, and the plugin's virtual Input System devices moved V1 from z=170.85 to z=178.31 at 8.25 blocks/s and produced an actual revolver shot. The mod received 59 `state` messages. This also matches upstream's direction of travel: the Minecraft side owns mode and input, and the ULTRAKILL side reports the camera, as [upstream.md](upstream.md) describes.
+
+Limits of the proof:
+
+* It uses the TCP transport. The shared frame mapping and the picture path are not exercised, and issue #21 owns the frame proof.
+* The input is the probe's scripted action set, not a physical key press, but the injection path is the real one.
+* The pose conversion uses two Unity units per block and a provisional rotation convention. The proof shows the messages flow, not that the coordinate mapping is final.
+* The plugin makes its virtual devices current, which suppresses the physical mouse's look while it runs. Upstream only does that while ULTRAKILL is unfocused, and the shipped plugin should follow that rule.
+* Steam launches were flaky during the session. ULTRAKILL once stalled in Bootstrap with a saved 1x1 resolution, which was corrected to 1920x1080 in the prefix registry. The transcript above comes from a launch after that correction.
+
 ## The Horizon side
 
 The Horizon mod replaces the Fabric half. The render and input constraints are in [docs/horizon.md](horizon.md) and [docs/design.md](design.md). The key ones for Linux are none of the platform kind. The frame is drawn with Horizon's own dynamic textures and GUI draw calls, so the same code runs on Linux and Windows.
 
 ## Input and focus
 
-Upstream switches ULTRAKILL's physical keyboard and mouse off while V1 owns the input, feeds virtual devices through Unity's Input System, and checks whether its own window is in the foreground [UKP-HOW], [UKP]. Under Proton those Win32 window calls still run through Wine, so they may work. That is unverified until a Linux smoke test with the real game.
+Upstream switches ULTRAKILL's physical keyboard and mouse off while V1 owns the input, feeds virtual devices through Unity's Input System, and checks whether its own window is in the foreground [UKP-HOW], [UKP]. Under Proton those Win32 window calls still run through Wine. The virtual keyboard and mouse were proven under Proton on 2026-12-16: the game read the injected keys and buttons through Unity's Input System and V1 moved and fired (see [The link proof](#the-link-proof)). The probe does not use the Win32 foreground check, so the physical-device handoff while ULTRAKILL is unfocused is still unverified.
 
 ## Packages
 

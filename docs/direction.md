@@ -26,10 +26,10 @@ Play Minecraft 26.3 on Horizon as V1 from ULTRAKILL with the real game's movemen
 | Project direction and design | Yes, [docs/direction.md](direction.md), [docs/design.md](design.md) | Decisions recorded as they are made |
 | Documentation and skill checks | Yes, `tools/ci/check_docs.py`, `tests/` | More checks as code lands |
 | Agent skills | Yes, `.opencode/skills/` | New skills for build, protocol and review |
-| Debug probes | Yes, `probes/native-runtime/` and `probes/ultrakill-plugin/` | Opt-in extras inside the main project, never shipped. Each probe builds alone so one broken feature does not hide the rest. |
-| Native Horizon mod crate | A runtime probe in `probes/native-runtime/` | Minimal mod that builds and loads, then overlay and HUD, then the full V1 link |
-| ULTRAKILL BepInEx plugin | No | Companion half that serves input and state and returns the picture |
-| Protocol | Contract in [docs/protocol.md](protocol.md), Rust and C# types with shared fixtures in `protocol/`, fake peers in `tools/fake_peers/` | Production link implementation and frame transport in the mod and plugin |
+| Debug probes | Yes, `probes/native-runtime/`, `probes/native-link/` and `probes/ultrakill-plugin/` | Opt-in extras inside the main project, never shipped. Each probe builds alone so one broken feature does not hide the rest. |
+| Native Horizon mod crate | A runtime probe in `probes/native-runtime/` and a link probe in `probes/native-link/` | Minimal mod that builds and loads, then overlay and HUD, then the full V1 link |
+| ULTRAKILL BepInEx plugin | A link probe in `probes/ultrakill-plugin/link/`, not the shipped plugin | Companion half that serves input and state and returns the picture |
+| Protocol | Contract in [docs/protocol.md](protocol.md), Rust and C# types with shared fixtures in `protocol/`, fake peers in `tools/fake_peers/`, and the subset exercised by the link probes | Production link implementation and frame transport in the mod and plugin |
 | Linux support | No | First priority: native Horizon plus Proton ULTRAKILL |
 | Windows support | No | Kept working after Linux works |
 | Parity with UKPassthrough | No | Feature list tracked in [docs/todo.md](todo.md) |
