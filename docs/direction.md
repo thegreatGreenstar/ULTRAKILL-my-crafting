@@ -26,12 +26,15 @@ Play Minecraft 26.3 on Horizon as V1 from ULTRAKILL with the real game's movemen
 | Project direction and design | Yes, [docs/direction.md](direction.md), [docs/design.md](design.md) | Decisions recorded as they are made |
 | Documentation and skill checks | Yes, `tools/ci/check_docs.py`, `tests/` | More checks as code lands |
 | Agent skills | Yes, `.opencode/skills/` | New skills for build, protocol and review |
+| Debug probes | Yes, `probes/native-runtime/` and `probes/ultrakill-plugin/` | Opt-in extras inside the main project, never shipped. Each probe builds alone so one broken feature does not hide the rest. |
 | Native Horizon mod crate | A runtime probe in `probes/native-runtime/` | Minimal mod that builds and loads, then overlay and HUD, then the full V1 link |
 | ULTRAKILL BepInEx plugin | No | Companion half that serves input and state and returns the picture |
 | Protocol | No | Versioned, documented, cross-platform, with fake peers for tests |
 | Linux support | No | First priority: native Horizon plus Proton ULTRAKILL |
 | Windows support | No | Kept working after Linux works |
 | Parity with UKPassthrough | No | Feature list tracked in [docs/todo.md](todo.md) |
+
+Probes are debug-only extras inside the main project, shaped like submodules without the ceremony. Each lives in its own folder with its own project, dependencies and README, shares no code with the others, and is disabled by default. `UKMC_PROBES=1` activates one build. They are excluded from the shipped mod and from CI, so they add no runtime size and a game update can break one without hiding the result of another. If a probe outgrows the tree, it can move to its own repository and be pulled back in as a git submodule.
 
 ## Principles
 
