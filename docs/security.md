@@ -65,7 +65,7 @@ token handshake            PASS  bound 127.0.0.1, wrong token DENY, right token 
 | `O_NOFOLLOW` on open | A planted symlink must not redirect the mapping | CWE-59 | Proven, ELOOP |
 | `fstat` owner, mode, regular file, size | The path must not resolve to something else | CWE-367 | Required in the implementation |
 | Exchange `st_dev`, `st_ino`, size over the authenticated channel | Two mount namespaces can show one path as different files | CWE-367 | Identity change proven, handshake is design |
-| Validate magic, version, width, height, format, exact length, and the 4 MiB budget | The peer's metadata drives reads and uploads | CWE-190, CWE-125, CWE-787 | Proven on five malformed headers |
+| Validate magic, version, width, height, format, exact length, and the 4 MiB budget | The peer's metadata drives reads and uploads | CWE-190, CWE-125, CWE-787 | Proven on five malformed headers in the pre-v1 probe layout, version 1 parser pending |
 | Fixed mapping size, never truncate while mapped | A write past EOF raises SIGBUS [MMAP] | Resource lifetime | Proven |
 | Three-slot exchange mailbox with address-free atomics | No torn frame and no pointer in shared memory | CWE-362 | Proven in a two-process stress probe |
 | Token authentication, `127.0.0.1` bind, length caps, timeouts | Loopback TCP is open to every local process | CWE-306, CWE-400 | Handshake model proven, implementation pending |
@@ -81,6 +81,7 @@ token handshake            PASS  bound 127.0.0.1, wrong token DENY, right token 
 
 * The mod and plugin implementation does not exist. Every row marked design is a requirement, not a result.
 * No fuzzing of the shared-memory parser. The Rust consumer should get a `cargo-fuzz` target and the C# producer a corpus of malformed frames.
+* The frame probe and `security_checks.py` use a pre-version-1 header layout (`UKMCFRM1`, 108 bytes, footer, bottom-up row origin 0). The version 1 layout in [docs/protocol.md](protocol.md) is not parsed or fuzzed by code yet.
 * No penetration test of the control channel beyond the token model.
 * The Windows path is untested. There the mapping is a named pagefile-backed section [MS-FILEMAP] and the token story differs.
 * The multi-plane frame and the 4 MiB Horizon budget are not exercised.

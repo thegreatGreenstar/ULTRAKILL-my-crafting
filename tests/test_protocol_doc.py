@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PROTOCOL = ROOT / "docs" / "protocol.md"
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+CODE_RE = re.compile(r"`([^`]+)`")
 
 REQUIRED_SECTIONS = (
     "Scope and status",
@@ -100,6 +101,8 @@ def table_after(lines: list[str], marker: str) -> list[list[str]]:
     i = start + 1
     while i < len(lines) and not lines[i].lstrip().startswith("|"):
         i += 1
+    if i == len(lines):
+        raise AssertionError(f"no table after marker: {marker}")
     rows = []
     while i < len(lines) and lines[i].lstrip().startswith("|"):
         cells = [cell.strip() for cell in lines[i].strip().strip("|").split("|")]
@@ -109,17 +112,26 @@ def table_after(lines: list[str], marker: str) -> list[list[str]]:
 
 
 def layout_totals(rows: list[list[str]], size_col: int = 1) -> tuple[int, list[str]]:
-    """Check numeric offset/size rows are contiguous from 0 and return the end."""
+    """Check offset/size rows are contiguous from 0 and return the end."""
     expected = 0
     problems = []
-    for row in rows[2:]:
+    for result_index, row in enumerate(rows[2:], start=1):
+        if len(row) <= size_col:
+            problems.append(f"row {result_index} has too few columns: {row}")
+            continue
         try:
             offset = int(row[0])
-            size = int(row[size_col])
-        except (ValueError, IndexError):
+        except ValueError:
+            problems.append(f"row {result_index} has non-integer offset: {row[0]}")
             continue
         if offset != expected:
             problems.append(f"offset {offset} does not follow {expected}")
+        try:
+            size = int(row[size_col])
+        except ValueError:
+            # A variable-length row such as the record payload must start at the
+            # end of the fixed fields and does not contribute to their total.
+            continue
         expected = offset + size
     return expected, problems
 
@@ -133,6 +145,16 @@ class ProtocolDocTests(unittest.TestCase):
             for line in self.lines
             if (match := HEADING_RE.match(line))
         ]
+
+    def constants(self) -> dict[str, str]:
+        rows = table_after(self.lines, "These constants are fixed in protocol version 1.")
+        return {row[0]: row[1] for row in rows[2:]}
+
+    def integer_constant(self, name: str) -> int:
+        value = self.constants()[name]
+        match = re.match(r"^(\d+)", value)
+        self.assertIsNotNone(match, f"constant {name} is not numeric: {value}")
+        return int(match.group(1))
 
     def test_required_sections_present(self):
         h2 = [title for level, title in self.headings if level == 2 and title != "Index"]
@@ -155,35 +177,46 @@ class ProtocolDocTests(unittest.TestCase):
         ]
         self.assertEqual(index_links, expected)
 
-    def test_message_types_and_errors_are_documented(self):
-        for name in REQUIRED_MESSAGES:
-            self.assertIn(f"`{name}`", self.text, f"missing message {name}")
-        for code in REQUIRED_ERROR_CODES:
-            self.assertIn(f"`{code}`", self.text, f"missing error code {code}")
+    def test_message_types_have_headings(self):
+        h3_names = set()
+        for level, title in self.headings:
+            if level == 3:
+                h3_names.update(CODE_RE.findall(title))
+        self.assertEqual(set(REQUIRED_MESSAGES) - h3_names, set())
+
+    def test_error_codes_match_error_table(self):
+        rows = table_after(self.lines, "Error codes:")
+        documented = {row[0].strip("`") for row in rows[2:]}
+        self.assertEqual(documented, set(REQUIRED_ERROR_CODES))
 
     def test_record_header_is_twelve_contiguous_bytes(self):
         rows = table_after(self.lines, "Record header:")
         total, problems = layout_totals(rows)
         self.assertEqual(problems, [])
         self.assertEqual(total, 12)
+        self.assertEqual(total, self.integer_constant("TCP record header size"))
 
     def test_section_base_is_twenty_contiguous_bytes(self):
         rows = table_after(self.lines, "Mod to plugin, binary record with kind 2.")
         total, problems = layout_totals(rows)
         self.assertEqual(problems, [])
         self.assertEqual(total, 20)
+        self.assertEqual(self.integer_constant("Maximum section record payload"),
+                         24 + 4 * 256 + 8192)
 
     def test_segment_header_is_sixty_four_contiguous_bytes(self):
         rows = table_after(self.lines, "The segment header is 64 bytes at offset 0:")
         total, problems = layout_totals(rows)
         self.assertEqual(problems, [])
         self.assertEqual(total, 64)
+        self.assertEqual(total, self.integer_constant("Segment header size"))
 
     def test_frame_header_and_plane_descriptors_match_sizes(self):
         base_rows = table_after(self.lines, "Frame header base:")
         base_total, base_problems = layout_totals(base_rows)
         self.assertEqual(base_problems, [])
         self.assertEqual(base_total, 128)
+        self.assertEqual(base_total, self.integer_constant("Slot header size"))
 
         plane_rows = table_after(self.lines, "Plane descriptor, repeated three times")
         plane_total, plane_problems = layout_totals(plane_rows)
@@ -192,14 +225,14 @@ class ProtocolDocTests(unittest.TestCase):
         self.assertEqual(32 + 3 * plane_total, 128)
 
     def test_size_formulas_match_constants(self):
-        self.assertIn("| Segment header size | 64 |", self.text)
-        self.assertIn("| Slot header size | 128 |", self.text)
-        self.assertIn("| Maximum plane bytes | 4194304 |", self.text)
-        self.assertIn("| Maximum total plane bytes per frame | 8388608 |", self.text)
-        self.assertIn("| Maximum slot stride | 8388736 |", self.text)
-        self.assertIn("| Maximum segment size | 25166336 |", self.text)
-        self.assertEqual(128 + 8388608, 8388736)
-        self.assertEqual(128 + 3 * 8388736, 25166336)
+        max_plane = self.integer_constant("Maximum plane bytes")
+        max_total = self.integer_constant("Maximum total plane bytes per frame")
+        max_stride = self.integer_constant("Maximum slot stride")
+        max_segment = self.integer_constant("Maximum segment size")
+        self.assertEqual(max_plane, 4194304)
+        self.assertEqual(max_total, max_plane)
+        self.assertEqual(max_stride, ((128 + max_total + 63) // 64) * 64)
+        self.assertEqual(max_segment, 128 + 3 * max_stride)
 
 
 if __name__ == "__main__":

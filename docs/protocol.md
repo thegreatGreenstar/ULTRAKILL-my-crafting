@@ -43,7 +43,7 @@ Wire positions, velocities and orientations use a single canonical space so the 
 * Velocities are blocks per second in the same axes as positions.
 * The plugin converts between this space and ULTRAKILL's Unity space using its own configured units-per-block value. The mod exchanges canonical world values with the plugin and converts them to Horizon's local player and camera calls. The internal conversion factor stays out of the wire format.
 
-JSON numbers must be finite. Integer fields are unsigned or signed decimal JSON integers with the stated range. Float fields are finite JSON numbers and are converted to IEEE 754 `f32` unless stated as `f64`. Strings are valid UTF-8 without a BOM, and their length limits are in UTF-8 bytes. Arrays have the stated fixed length or bound. Unknown object fields are ignored so an extension does not break an older reader. Missing required fields, wrong types, out-of-range values, duplicate array entries, unknown message types and unknown enum values are protocol errors and fail the session.
+JSON numbers must be finite. Integer fields are unsigned or signed decimal JSON integers with the stated range, and every JSON integer must stay within the exact IEEE 754 range of -9007199254740991 to 9007199254740991. Fields that need the full 64-bit range use a decimal string with no sign, no leading zeros except `0`, and 1 to 20 digits. Float fields are finite JSON numbers and are converted to IEEE 754 `f32` unless stated as `f64`. Strings are valid UTF-8 without a BOM, and their length limits are in UTF-8 bytes. Arrays have the stated fixed length or bound. JSON objects are at most 4 levels deep and may not contain duplicate keys. Unknown object fields are ignored so an extension does not break an older reader. Missing required fields, wrong types, out-of-range values, duplicate array entries, duplicate keys, excessive nesting, unknown message types and unknown enum values are protocol errors and fail the session.
 
 ## Version negotiation
 
@@ -59,7 +59,7 @@ After `welcome`, the plugin must verify that the chosen `protocol` is inside its
 
 The mod listens on loopback (`127.0.0.1`) with an ephemeral port by default. The listener must never bind to a non-loopback address. A mod setting may request a fixed port, but the rendezvous file always contains the actual bound port. A second connection while a session is active is refused with `error` code `busy` and closed.
 
-On Linux the mod creates a private runtime directory `/dev/shm/ukmc-<uid>` with mode `0700`, where `<uid>` is the decimal Linux user id of the Horizon process. It takes an exclusive lock on `lock` inside the directory for the session lifetime. If the lock is already held, the mod logs an error and does not start a second session. If the lock is free, the mod removes stale `rendezvous.json` and frame files left by a crashed session before creating a new session. The directory is on tmpfs, and `/dev/shm` is shared with the Proton container [TMPFS], [UKP-49].
+On Linux the mod uses a private runtime directory `/dev/shm/ukmc-<uid>` with mode `0700`, where `<uid>` is the decimal Linux user id of the Horizon process. It creates the directory with mode `0700` if it does not exist, then opens it with `O_DIRECTORY`, `O_NOFOLLOW` and `O_CLOEXEC` and checks with `fstat` that it is a directory owned by the current effective user with no group or other permission bits set [OPEN]. If the path exists as a symlink, a non-directory, another user's directory or a directory with looser permissions, the mod logs an error and refuses to start. It opens `lock` inside the directory with `O_NOFOLLOW`, requires mode `0600` and owner match, and takes an exclusive non-blocking advisory lock with `flock` for the session lifetime [FLOCK]. If the lock is already held, the mod logs an error and does not start a second session. If the lock is free, the mod removes stale `rendezvous.json` and frame files left by a crashed session before creating a new session. `/dev/shm` is tmpfs [TMPFS], and this host's mount is shared with the Proton container (see [docs/linux.md](linux.md#our-linux-approach)).
 
 The session identifier and token are independent random 128-bit values from a cryptographic random source, written as 32 lowercase hexadecimal characters. The mod creates the frame file with mode `0600` and opens it with `O_NOFOLLOW`, then checks with `fstat` that it is a regular file owned by the current user with the expected size. The rendezvous file has mode `0600` and is written atomically with a temporary file in the same directory followed by rename.
 
@@ -104,7 +104,7 @@ Payload kinds and caps:
 | Kind | Payload | Minimum length | Maximum length | Encoding |
 | --- | --- | --- | --- | --- |
 | 1 | JSON control message | 2 | 16384 | UTF-8 JSON object, no BOM |
-| 2 | Binary block section | 20 | 65536 | Layout in [World messages](#world-messages) |
+| 2 | Binary block section | 20 | 9240 | Layout in [World messages](#world-messages) |
 | 3 | TCP frame fallback | `slot_stride` | `slot_stride` | One slot image, layout in [Frame header and pixel layout](#frame-header-and-pixel-layout) |
 
 The `slot_stride` used by kind 3 is the value negotiated in `welcome`. A record with a length outside its kind's cap is rejected before parsing. There is no compression and no encryption. Loopback TCP and the shared mapping are local trust boundaries, and the token protects the control channel as described in [docs/security.md](security.md).
@@ -165,7 +165,7 @@ The `frame` object always contains these fields:
 | --- | --- | --- | --- |
 | `slot_count` | uint8 | exactly 3 | Number of slots in the exchange mailbox |
 | `slot_header_size` | uint16 | exactly 128 | Size of one slot's frame header in bytes |
-| `slot_stride` | uint32 | 128 to 8388736, multiple of 64 | Bytes reserved for one slot image |
+| `slot_stride` | uint32 | 128 to 4194432, multiple of 64 | Bytes reserved for one slot image |
 | `width_max` | uint16 | 1 to 1024 | Largest allowed color plane width |
 | `height_max` | uint16 | 1 to 1024 | Largest allowed color plane height |
 | `max_planes` | uint8 | 1 to 3 | Largest allowed plane count per frame |
@@ -176,12 +176,12 @@ When `transport` is `shm`, `frame` also contains these fields:
 | --- | --- | --- | --- |
 | `file` | string | `frame-<session>.bin`, 1 to 64 bytes | Filename inside the session directory |
 | `size` | uint64 | 128 + 3 * `slot_stride` | Exact mapping file size in bytes |
-| `dev` | uint64 | 0 to 18446744073709551615 | Linux `st_dev` of the frame file from the mod `fstat` |
-| `ino` | uint64 | 0 to 18446744073709551615 | Linux `st_ino` of the frame file from the mod `fstat` |
+| `dev` | string | decimal uint64, 1 to 20 digits | Linux `st_dev` of the frame file from the mod `fstat` |
+| `ino` | string | decimal uint64, 1 to 20 digits | Linux `st_ino` of the frame file from the mod `fstat` |
 
 When `transport` is `tcp`, the `file`, `size`, `dev` and `ino` fields are absent. The `slot_stride` still sizes kind 3 records.
 
-The `width_max` and `height_max` are the mod's requested capture size, chosen inside the Horizon limits in [Horizon texture limits](#horizon-texture-limits). The plugin must downscale ULTRAKILL to fit those bounds before writing a frame. The mod computes `slot_stride` from the negotiated dimensions and the maximum plane allocation, aligns it to 64 bytes, and creates the segment with that fixed size before sending `welcome`.
+The `width_max` and `height_max` are the mod's requested capture size, chosen inside the Horizon limits in [Horizon texture limits](#horizon-texture-limits). The plugin must downscale ULTRAKILL to fit those bounds before writing a frame. The mod sets `max_planes` to 1 for the version 1 picture, or higher when it will carry optional auxiliary planes. The maximum plane payload is `width_max * height_max * (4 + (1 when max_planes is at least 2) + (4 when max_planes is at least 3))` bytes, because purpose 1 and 3 are `RGBA8` and purpose 2 is `R8`. That maximum must not exceed 4194304 bytes. The mod computes `slot_stride = align_up(128 + max_plane_payload, 64)`, creates the segment with `128 + 3 * slot_stride` bytes before sending `welcome`, and the same formula bounds every slot.
 
 ### `ready`
 
@@ -198,8 +198,8 @@ The `mapping` object has these fields:
 
 | Field | Type | Range | Meaning |
 | --- | --- | --- | --- |
-| `dev` | uint64 | 0 to 18446744073709551615 | Linux `st_dev` observed by the plugin `fstat` |
-| `ino` | uint64 | 0 to 18446744073709551615 | Linux `st_ino` observed by the plugin `fstat` |
+| `dev` | string | decimal uint64, 1 to 20 digits | Linux `st_dev` observed by the plugin `fstat` |
+| `ino` | string | decimal uint64, 1 to 20 digits | Linux `st_ino` observed by the plugin `fstat` |
 | `size` | uint64 | 128 + 3 * `slot_stride` | Observed file size in bytes |
 
 For `shm`, the plugin maps the whole file read-write with `MAP_SHARED`, applies `MADV_DONTDUMP`, and requests `mlock` with a warning if the memory limit refuses it [MMAP], [MADVISE], [MLOCK]. The mod does the same on its own mapping. The mod compares the values in `ready.mapping` with its own `fstat` of the open file and with the values it sent in `welcome`. Any difference, a replacement path, a symlink, a wrong mode or a wrong size produces `error` code `mapping_mismatch` and closes the connection. Two mount namespaces that resolve the path to different files therefore fail before the first frame instead of showing a frozen picture.
@@ -234,7 +234,7 @@ The sender computes round-trip time only with its own clock. The two processes n
 
 ### `error`
 
-Either side may send an error. All errors in version 1 are fatal for the session.
+Either side may send an error. Errors on an established session are fatal for that session. A handshake error on a rejected connection closes only that connection.
 
 | Field | Type | Range | Meaning |
 | --- | --- | --- | --- |
@@ -242,7 +242,7 @@ Either side may send an error. All errors in version 1 are fatal for the session
 | `code` | string | one of the error codes | Machine-readable failure reason |
 | `message` | string | 0 to 256 bytes | Diagnostic text, never a token or game content |
 
-The sender writes the record, flushes within 1000 ms, and closes the TCP connection. The receiver logs the code and message, closes the connection and performs the cleanup in [Error and disconnect handling](#error-and-disconnect-handling). A peer that receives an error must not send any further record on that connection.
+An error on an established session ends that session. An error during handshake before `ready_ack`, including `auth_failed`, `busy` and `unsupported_version`, rejects only that connection and leaves any other session and the listener unchanged. The sender writes the record, flushes within 1000 ms, and closes the TCP connection. The receiver logs the code and message, closes the connection and performs the cleanup in [Error and disconnect handling](#error-and-disconnect-handling). A peer that receives an error must not send any further record on that connection.
 
 ### `bye`
 
@@ -259,7 +259,7 @@ A `bye` is not an error. The receiver closes the connection and performs the sam
 
 Input is logical, not raw device events. The mod reads Horizon's host input hooks with GLFW-style key names and sends actions, axes, look deltas and pointer state. The plugin injects the logical input through its virtual input devices. Raw scancodes, Horizon key names, Unity key enums and compositor events never appear on the wire.
 
-The mod sends `input` snapshots while the link is active. It sends on change and at least every 100 ms while the player is focused and playing. The mod may coalesce pending snapshots, but it must accumulate `look` and `wheel` deltas into the next `input` message instead of dropping them. The plugin applies the latest snapshot in order and ignores a snapshot whose `seq` is not newer than the last one it applied.
+The mod sends `input` snapshots while the link is active. It sends on change and at least every 100 ms while the player is focused and playing. The mod may coalesce pending snapshots, but it must accumulate `look` and `wheel` deltas into the next `input` message instead of dropping them. If an accumulated delta would exceed the per-message bound, the mod splits it across consecutive `input` messages. The plugin applies every accepted snapshot in `seq` order and adds each snapshot's `look` and `wheel` deltas exactly once. It takes the latest accepted `move` and `actions` as the current state and ignores a snapshot whose `seq` is not newer than the last one it applied.
 
 ### `input`
 
@@ -271,7 +271,7 @@ Mod to plugin.
 | `seq` | uint64 | starts at 1, increments per message | Input sequence number |
 | `move` | array | 2 floats, each -1 to 1 | `[strafe, forward]`, positive right and forward |
 | `look` | array | 2 floats, finite, each -3600 to 3600 | `[yaw_delta_deg, pitch_delta_deg]` since the previous `input` |
-| `wheel` | int32 | -32768 to 32767 | Signed wheel notches since the previous `input` |
+| `wheel` | int32 | -2147483648 to 2147483647 | Signed wheel notches since the previous `input` |
 | `actions` | array of strings | 0 to 32 unique entries | Currently held logical actions from the table below |
 
 The action names are a closed set in version 1. An unknown action name is a protocol error. Every action omitted from `actions` is released in that snapshot.
@@ -396,7 +396,7 @@ The `notice` object:
 | `text` | string | 0 to 128 bytes | Display text, empty for no notice |
 | `ttl_ms` | uint32 | 0 to 4294967295 | Remaining display time in milliseconds |
 
-The mod draws the HUD in `gui_render_post` from the latest snapshot and checks `playing()` or the open screen first, as recorded in [docs/design.md](design.md#picture-path-on-horizon). The plugin sends `hud` on change and at least every 250 ms while the link is active. The plugin never sends chat logs, clipboard text or game file contents in `notice.text`.
+The mod draws the HUD in `gui_render_post` from the latest snapshot and checks `playing()` or the open screen first, as recorded in [docs/design.md](design.md#picture-path-on-horizon). The mod ignores a `hud` whose `seq` is not newer than the last one it accepted. The plugin sends `hud` on change and at least every 250 ms while the link is active, with `visible = false` in Steve mode. The plugin never sends chat logs, clipboard text or game file contents in `notice.text`.
 
 ## World messages
 
@@ -411,9 +411,9 @@ Mod to plugin, opens or replaces the current world.
 | `t` | string | exactly `world` | Message type |
 | `id` | uint32 | 1 to 4294967295 | New world id, different from the previous one |
 | `dimension` | string | 1 to 64 bytes | Namespaced dimension id, for example `minecraft:overworld` |
-| `min_y` | int32 | -2048 to 2048 | Lowest world block Y |
+| `min_y` | int32 | -4096 to 4096 | Lowest world block Y |
 | `max_y` | int32 | `min_y` to 4096 | Highest world block Y |
-| `at` | array | 3 finite floats | Initial center position `[x, y, z]` in world blocks |
+| `at` | array | 3 finite floats, each -30000000 to 30000000 | Initial center position `[x, y, z]` in world blocks |
 
 `world` replaces any previous world. The plugin clears its block cache and old world state before accepting sections for the new id. The mod sends `world` after `ready_ack` if a world is already open, and on every world load or dimension change. A `world` whose `id` equals the current id is a protocol error.
 
@@ -426,7 +426,7 @@ Mod to plugin, closes the current world.
 | `t` | string | exactly `world_close` | Message type |
 | `id` | uint32 | current world id | World being closed |
 
-The plugin drops the world id and all cached sections. The link itself stays open so the mod can send another `world` when the player loads one.
+The plugin drops the world id and all cached sections. The link itself stays open so the mod can send another `world` when the player loads one. A `world_close` for an id other than the current world is ignored.
 
 ### `player`
 
@@ -505,7 +505,7 @@ Mod to plugin.
 | `v1` | bool | true or false | True for V1 mode, false for Steve mode |
 | `reason` | string | `link_ready`, `toggle`, or `fallback` | Why the mod requested the mode |
 
-The plugin applies the requested mode and replies with `switch_ack`. When the requested mode is V1, the plugin also starts sending `state` and `hud`. When the requested mode is Steve, the plugin stops V1 input injection and the mod releases Horizon input capture and uses its own camera. The initial mode after a handshake is Steve until the mod sends `switch` with `v1 = true`.
+The plugin applies the requested mode and replies with `switch_ack`. It sends `state` and `hud` whenever a world is open in either mode, with `state.mode` and `hud.visible` reporting the active mode and whether the overlay should draw. When the requested mode is Steve, the plugin stops V1 input injection and sets `hud.visible` to false, and the mod releases Horizon input capture and uses its own camera. The initial mode after a handshake is Steve until the mod sends `switch` with `v1 = true`. A `state` message in Steve mode still carries V1's pose so enemies and effects can follow the hidden game.
 
 ### `switch_ack`
 
@@ -556,7 +556,7 @@ The mailbox word layout is:
 | 4 | 1 | `NEW` | 1 when `back` holds a frame the consumer has not taken |
 | 5 to 31 | 27 | `reserved` | Must be 0 |
 
-The initial value is `front = 0`, `back = 0`, `NEW = 0`. All access uses aligned 32-bit address-free atomics on offset 64.
+A `front` or `back` value of 3 is invalid and the reader rejects it with `frame_invalid`. The initial value is `front = 0`, `back = 0`, `NEW = 0`. All access uses aligned 32-bit address-free atomics on offset 64.
 
 Producer algorithm:
 
@@ -570,7 +570,7 @@ Consumer algorithm:
 2. Choose `slot = back`. Form a new mailbox word with `front = slot`, `back = slot`, `NEW = 0` and reserved bits zero. Publish it with compare-and-swap and acquire-release ordering. If the compare-and-swap fails, retry from step 1.
 3. Validate the slot header at `slot_base(slot)` and every declared plane, then copy or upload the color plane. The producer never overwrites `front`, so the consumer can read the slot after the mailbox update without holding a lock.
 
-A frame with `frame_id` not greater than the last accepted frame id is stale and discarded. Newest frame wins. A slow consumer skips intermediate frames instead of blocking the producer. The producer must not write to `slot_stride` beyond the negotiated value, and the consumer must validate the whole header and every plane before uploading.
+A frame with `frame_id` not greater than the last accepted frame id is stale and discarded. Newest frame wins. If the slot header, plane descriptor or plane layout fails validation, the mod sends `frame_invalid` and ends the session. A slow consumer skips intermediate frames instead of blocking the producer. The producer must not write to `slot_stride` beyond the negotiated value, and the consumer must validate the whole header and every plane before uploading.
 
 ### TCP frame fallback
 
@@ -617,9 +617,9 @@ Format codes:
 | 1 | `RGBA8` | 4 | 1, 3 | Unsigned normalized red, green, blue, alpha bytes in that order |
 | 2 | `R8` | 1 | 2 | Unsigned normalized single-channel mask byte |
 
-The scene color plane with purpose 1 is required and must use `RGBA8`. A frame has at most one plane of each purpose. Optional purpose 2 uses `R8` and purpose 3 uses `RGBA8`. The `flags` bit 0 is valid only for `RGBA8`. The receiver rejects duplicate purposes, a missing color plane, an unknown format, purpose, origin or color space, a nonzero reserved field, an unsupported flags bit, an offset below 128, an offset not divisible by 4, a plane that exceeds the slot, overlapping planes, `width` or `height` above the negotiated maxima, a dimension above 1024, a stride smaller than `width * bytes_per_pixel`, a stride not divisible by 4, `byte_length` not equal to `stride * height`, or a plane byte length above 4194304 bytes. The sum of all plane lengths must be at most 8388608 bytes and every plane must fit inside `slot_stride`.
+The scene color plane with purpose 1 is required and must use `RGBA8`. A frame has at most one plane of each purpose. Optional purpose 2 uses `R8` and purpose 3 uses `RGBA8`. The purpose names follow the upstream picture planes [UKP-HOW]. Version 1 validates all declared planes, but the mod uploads and draws only the purpose 1 color plane. Auxiliary planes still count toward the total frame cap and are not uploaded as Horizon textures in version 1. The `flags` bit 0 is valid only for `RGBA8`. The receiver rejects duplicate purposes, a missing color plane, an unknown format, purpose, origin or color space, a nonzero reserved field, an unsupported flags bit, an offset below 128, an offset not divisible by 4, a plane that exceeds the slot, overlapping planes, `width` or `height` above the negotiated maxima, a dimension above 1024, a stride smaller than `width * bytes_per_pixel`, a stride not divisible by 4, `byte_length` not equal to `stride * height`, or a plane byte length above 4194304 bytes. The sum of all plane lengths must be at most 4194304 bytes, which is the Horizon per-mod pixel budget, and every plane must fit inside `slot_stride`.
 
-Pixel bytes are packed row by row. For `RGBA8`, each pixel is four bytes `R, G, B, A` with straight alpha when flags bit 0 is zero and premultiplied alpha when it is one. For `R8`, each pixel is one byte. Row 0 is the top row when `origin = 0` and the bottom row when `origin = 1`. `stride` may include padding bytes after each row, and padding bytes are ignored. The mod converts the declared origin and stride into the packed top-down RGBA buffer passed to Horizon's dynamic texture API. The producer writes the complete slot before publishing it, and the receiver does not trust any field until the mailbox or record framing proves the slot is complete.
+Pixel bytes are packed row by row. For `RGBA8`, each pixel is four bytes `R, G, B, A` with straight alpha when flags bit 0 is zero and premultiplied alpha when it is one. For `R8`, each pixel is one byte. Row 0 is the top row when `origin = 0` and the bottom row when `origin = 1`. `stride` may include padding bytes after each row, and padding bytes are ignored. The mod converts the declared origin and stride into the packed top-down RGBA buffer passed to Horizon's dynamic texture API. Whether Horizon's dynamic texture upload expects straight or premultiplied alpha is not stated in the pinned API docs *(unverified)*. Version 1 producers send straight alpha with flags bit 0 clear, and the implementation must check the blend result in a probe before using the premultiplied flag. The producer writes the complete slot before publishing it, and the receiver does not trust any field until the mailbox or record framing proves the slot is complete.
 
 ## Horizon texture limits
 
@@ -640,7 +640,7 @@ If Horizon refuses a texture create or upload because of the budget, image count
 
 ## Error and disconnect handling
 
-Errors are fail-closed. A malformed record, wrong magic, wrong version, reserved-bit violation, out-of-range field, unknown message, unknown enum value, bad frame header, wrong mapping identity, failed authentication, wrong transport or timer expiry ends the session. The failing side sends `error` with the matching code when the connection still permits it, flushes for at most 1000 ms, then closes. The receiving side closes on `error` and does not reply.
+Errors are fail-closed. A malformed record, wrong magic, wrong version, reserved-bit violation, out-of-range field, unknown message, unknown enum value, bad frame header, wrong mapping identity, failed authentication, wrong transport or timer expiry ends the session, except a handshake error on a rejected connection which closes only that connection. The failing side sends `error` with the matching code when the connection still permits it, flushes for at most 1000 ms, then closes. The receiving side closes on `error` and does not reply.
 
 Error codes:
 
@@ -686,7 +686,7 @@ These constants are fixed in protocol version 1. Changing any of them requires a
 | Section record kind | 2 |
 | Frame record kind | 3 |
 | Maximum JSON record payload | 16384 bytes |
-| Maximum section record payload | 65536 bytes |
+| Maximum section record payload | 9240 bytes |
 | Segment header size | 64 |
 | Segment magic | `UKMCSEG1` |
 | Endian marker | `0x01020304` little-endian |
@@ -696,9 +696,9 @@ These constants are fixed in protocol version 1. Changing any of them requires a
 | Slot header size | 128 |
 | Frame magic | `UKMCFR01` |
 | Maximum plane bytes | 4194304 |
-| Maximum total plane bytes per frame | 8388608 |
-| Maximum slot stride | 8388736 |
-| Maximum segment size | 25166336 |
+| Maximum total plane bytes per frame | 4194304 |
+| Maximum slot stride | 4194432 |
+| Maximum segment size | 12583424 |
 | Maximum plane dimension | 1024 |
 | Maximum plane count | 3 |
 | Section cells | 4096 |
@@ -718,7 +718,8 @@ What is proven today:
 * The dynamic texture limits in [Horizon texture limits](#horizon-texture-limits) were measured on Linux on 2026-12-15: longest side 1024, 4 MiB per-mod pixel budget, image count and page slot limit, and update cost. The probe source is `probes/native-runtime/src/texture.rs` and the results are in [docs/horizon.md](horizon.md#dynamic-textures-and-limits).
 * A file-backed mapping on `/dev/shm` is visible to the native Linux process and the ULTRAKILL plugin inside Proton. The live mount check and capture probe are in [docs/linux.md](linux.md) and `probes/ultrakill-plugin/frame/`.
 * The controls in [docs/security.md](security.md) were checked on 2026-12-15 by `probes/ultrakill-plugin/frame/security_checks.py`: tmpfs backing, `0700`/`0600` permissions, `O_NOFOLLOW`, path replacement detection, `MADV_DONTDUMP`, `mlock`, `SIGBUS` on truncation, strict header validation and the token handshake model.
-* This document is checked by `python3 tools/ci/check_docs.py --strict` for the SPDX line, heading shape, Index, README link, relative links and citation keys. `tests/test_protocol_doc.py` additionally checks that the required sections exist, that every H2 has an Index entry, and that the binary header and segment tables have contiguous offsets that match their declared sizes.
+* The frame probe and the security checks use a pre-version-1 format: magic `UKMCFRM1`, a 108-byte header, a footer and `origin = 0` for bottom-up rows in `probes/ultrakill-plugin/frame/`. The version 1 format here is magic `UKMCFR01`, a 128-byte header, no footer and `origin = 0` for top-left rows. The probe proves that a file in `/dev/shm` is visible across the Proton boundary, not that a version 1 frame parses. The implementation must update the probe or add a fixture before claiming version 1 frame conformance.
+* This document is checked by `python3 tools/ci/check_docs.py --strict` for the SPDX line, heading shape, Index, README link, relative links and citation keys. `tests/test_protocol_doc.py` additionally checks that the required sections and message headings exist, that every H2 has an Index entry, that the error code table matches the errors, and that the binary header and segment tables have contiguous offsets that match their declared sizes.
 
 What is not built yet:
 
