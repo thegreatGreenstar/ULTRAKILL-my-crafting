@@ -1,0 +1,561 @@
+[
+  {
+    "name": "hello/shm",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"hello\",\"token\":\"fedcba9876543210fedcba9876543210\",\"side\":\"ultrakill\",\"protocol_min\":1,\"protocol_max\":1,\"transport\":\"shm\",\"plugin\":\"0.1.0\",\"game\":\"1.0.0\",\"pid\":4242}"
+  },
+  {
+    "name": "hello/tcp",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"hello\",\"token\":\"fedcba9876543210fedcba9876543210\",\"side\":\"ultrakill\",\"protocol_min\":1,\"protocol_max\":1,\"transport\":\"tcp\",\"plugin\":\"0.1.0\",\"game\":\"1.0.0\",\"pid\":4242}"
+  },
+  {
+    "name": "welcome/shm",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"welcome\",\"side\":\"horizon\",\"protocol\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"transport\":\"shm\",\"frame\":{\"slot_count\":3,\"slot_header_size\":128,\"slot_stride\":704,\"width_max\":8,\"height_max\":8,\"max_planes\":3,\"file\":\"frame-0123456789abcdef0123456789abcdef.bin\",\"size\":2240,\"dev\":\"66306\",\"ino\":\"1234567\"},\"heartbeat_ms\":1000,\"timeout_ms\":3000,\"mod\":\"0.1.0\"}"
+  },
+  {
+    "name": "welcome/tcp",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"welcome\",\"side\":\"horizon\",\"protocol\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"transport\":\"tcp\",\"frame\":{\"slot_count\":3,\"slot_header_size\":128,\"slot_stride\":704,\"width_max\":8,\"height_max\":8,\"max_planes\":3},\"heartbeat_ms\":1000,\"timeout_ms\":3000,\"mod\":\"0.1.0\"}"
+  },
+  {
+    "name": "ready/shm",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"ready\",\"session\":\"0123456789abcdef0123456789abcdef\",\"transport\":\"shm\",\"mapping\":{\"dev\":\"66306\",\"ino\":\"1234567\",\"size\":2240}}"
+  },
+  {
+    "name": "ready/tcp",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"ready\",\"session\":\"0123456789abcdef0123456789abcdef\",\"transport\":\"tcp\"}"
+  },
+  {
+    "name": "ready_ack",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"ready_ack\",\"session\":\"0123456789abcdef0123456789abcdef\"}"
+  },
+  {
+    "name": "ping",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"ping\",\"id\":7,\"ts\":123456}"
+  },
+  {
+    "name": "pong",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"pong\",\"id\":7,\"ts\":123456}"
+  },
+  {
+    "name": "error",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"error\",\"code\":\"bad_message\",\"message\":\"hello.plugin: too long\"}"
+  },
+  {
+    "name": "bye",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"bye\",\"reason\":\"shutdown\"}"
+  },
+  {
+    "name": "input",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"input\",\"seq\":1,\"move\":[0.5,-1.0],\"look\":[12.5,-3.0],\"wheel\":-2,\"actions\":[\"forward\",\"jump\",\"weapon_1\"]}"
+  },
+  {
+    "name": "input_reset",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"input_reset\",\"seq\":4,\"reason\":\"focus_lost\"}"
+  },
+  {
+    "name": "pointer",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"pointer\",\"seq\":2,\"x\":0.25,\"y\":0.75,\"visible\":true,\"left\":true,\"middle\":false,\"right\":false}"
+  },
+  {
+    "name": "focus",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"focus\",\"focused\":true,\"playing\":true}"
+  },
+  {
+    "name": "state",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"state\",\"seq\":10,\"world_id\":3,\"mode\":\"v1\",\"pos\":[1.5,-64.25,200.0],\"rot\":[90.0,10.0,0.0],\"fov\":70.0,\"feet\":[1.5,-65.25,200.0],\"velocity\":[0.0,1.5,-2.0],\"on_ground\":true}"
+  },
+  {
+    "name": "hud",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"hud\",\"seq\":5,\"visible\":true,\"health\":100.0,\"max_health\":100.0,\"style\":{\"rank\":\"S\",\"meter\":0.5,\"score\":1234},\"weapon\":{\"slot\":1,\"name\":\"Revolver\",\"variation\":0,\"alt\":false,\"ammo\":6,\"max_ammo\":6},\"arm\":\"Feedbacker\",\"parry\":{\"warning\":false,\"window_ms\":0},\"notice\":{\"text\":\"\",\"ttl_ms\":0}}"
+  },
+  {
+    "name": "world",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"world\",\"id\":3,\"dimension\":\"minecraft:overworld\",\"min_y\":-64,\"max_y\":320,\"at\":[0.0,64.0,0.0]}"
+  },
+  {
+    "name": "world_close",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"world_close\",\"id\":3}"
+  },
+  {
+    "name": "player",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"player\",\"world_id\":3,\"pos\":[1.0,2.0,3.0],\"rot\":[45.0,-10.0],\"sky_light\":0.5}"
+  },
+  {
+    "name": "section_unload",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"section_unload\",\"world_id\":3,\"sections\":[[0,0,0],[-1,2,3]]}"
+  },
+  {
+    "name": "block_def",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"block_def\",\"id\":5,\"name\":\"minecraft:stone\",\"solid\":true,\"shape\":\"cube\"}"
+  },
+  {
+    "name": "switch",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"switch\",\"seq\":1,\"v1\":true,\"reason\":\"toggle\"}"
+  },
+  {
+    "name": "switch_ack/ok",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"switch_ack\",\"seq\":1,\"v1\":true,\"ok\":true}"
+  },
+  {
+    "name": "switch_ack/fail",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"switch_ack\",\"seq\":2,\"v1\":false,\"ok\":false,\"error\":\"inject failed\"}"
+  },
+  {
+    "name": "json/unknown-field-ignored",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"focus\",\"focused\":true,\"playing\":true,\"future\":{\"nested\":[1,2]}}",
+    "expect": {
+      "t": "focus",
+      "focused": true
+    },
+    "why": "unknown object fields are ignored",
+    "round_trip": false
+  },
+  {
+    "name": "json/error-omits-empty-message",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"t\":\"error\",\"code\":\"busy\",\"message\":\"\"}"
+  },
+  {
+    "name": "hello/uppercase-token",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"hello\",\"token\":\"FEDCBA9876543210FEDCBA9876543210\",\"side\":\"ultrakill\",\"protocol_min\":1,\"protocol_max\":1,\"transport\":\"shm\",\"plugin\":\"0.1.0\",\"game\":\"1.0.0\",\"pid\":4242}",
+    "error": "bad_message"
+  },
+  {
+    "name": "hello/wrong-side",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"hello\",\"token\":\"fedcba9876543210fedcba9876543210\",\"side\":\"horizon\",\"protocol_min\":1,\"protocol_max\":1,\"transport\":\"shm\",\"plugin\":\"0.1.0\",\"game\":\"1.0.0\",\"pid\":4242}",
+    "error": "bad_message"
+  },
+  {
+    "name": "hello/empty-plugin",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"hello\",\"token\":\"fedcba9876543210fedcba9876543210\",\"side\":\"ultrakill\",\"protocol_min\":1,\"protocol_max\":1,\"transport\":\"shm\",\"plugin\":\"\",\"game\":\"1.0.0\",\"pid\":4242}",
+    "error": "bad_message"
+  },
+  {
+    "name": "hello/long-plugin",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"hello\",\"token\":\"fedcba9876543210fedcba9876543210\",\"side\":\"ultrakill\",\"protocol_min\":1,\"protocol_max\":1,\"transport\":\"shm\",\"plugin\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"game\":\"1.0.0\",\"pid\":4242}",
+    "error": "message_too_large"
+  },
+  {
+    "name": "hello/pid-zero",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"hello\",\"token\":\"fedcba9876543210fedcba9876543210\",\"side\":\"ultrakill\",\"protocol_min\":1,\"protocol_max\":1,\"transport\":\"shm\",\"plugin\":\"0.1.0\",\"game\":\"1.0.0\",\"pid\":0}",
+    "error": "bad_message"
+  },
+  {
+    "name": "hello/empty-range",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"hello\",\"token\":\"fedcba9876543210fedcba9876543210\",\"side\":\"ultrakill\",\"protocol_min\":3,\"protocol_max\":2,\"transport\":\"shm\",\"plugin\":\"0.1.0\",\"game\":\"1.0.0\",\"pid\":4242}",
+    "error": "bad_message"
+  },
+  {
+    "name": "hello/unknown-transport",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"hello\",\"token\":\"fedcba9876543210fedcba9876543210\",\"side\":\"ultrakill\",\"protocol_min\":1,\"protocol_max\":1,\"transport\":\"udp\",\"plugin\":\"0.1.0\",\"game\":\"1.0.0\",\"pid\":4242}",
+    "error": "bad_message"
+  },
+  {
+    "name": "welcome/slot-count",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"welcome\",\"side\":\"horizon\",\"protocol\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"transport\":\"shm\",\"frame\":{\"slot_count\":2,\"slot_header_size\":128,\"slot_stride\":704,\"width_max\":8,\"height_max\":8,\"max_planes\":3,\"file\":\"frame-0123456789abcdef0123456789abcdef.bin\",\"size\":2240,\"dev\":\"66306\",\"ino\":\"1234567\"},\"heartbeat_ms\":1000,\"timeout_ms\":3000,\"mod\":\"0.1.0\"}",
+    "error": "bad_message"
+  },
+  {
+    "name": "welcome/slot-stride",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"welcome\",\"side\":\"horizon\",\"protocol\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"transport\":\"shm\",\"frame\":{\"slot_count\":3,\"slot_header_size\":128,\"slot_stride\":700,\"width_max\":8,\"height_max\":8,\"max_planes\":3,\"file\":\"frame-0123456789abcdef0123456789abcdef.bin\",\"size\":2240,\"dev\":\"66306\",\"ino\":\"1234567\"},\"heartbeat_ms\":1000,\"timeout_ms\":3000,\"mod\":\"0.1.0\"}",
+    "error": "bad_message"
+  },
+  {
+    "name": "welcome/size",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"welcome\",\"side\":\"horizon\",\"protocol\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"transport\":\"shm\",\"frame\":{\"slot_count\":3,\"slot_header_size\":128,\"slot_stride\":704,\"width_max\":8,\"height_max\":8,\"max_planes\":3,\"file\":\"frame-0123456789abcdef0123456789abcdef.bin\",\"size\":999,\"dev\":\"66306\",\"ino\":\"1234567\"},\"heartbeat_ms\":1000,\"timeout_ms\":3000,\"mod\":\"0.1.0\"}",
+    "error": "bad_message"
+  },
+  {
+    "name": "welcome/file",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"welcome\",\"side\":\"horizon\",\"protocol\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"transport\":\"shm\",\"frame\":{\"slot_count\":3,\"slot_header_size\":128,\"slot_stride\":704,\"width_max\":8,\"height_max\":8,\"max_planes\":3,\"file\":\"frame-0000.bin\",\"size\":2240,\"dev\":\"66306\",\"ino\":\"1234567\"},\"heartbeat_ms\":1000,\"timeout_ms\":3000,\"mod\":\"0.1.0\"}",
+    "error": "bad_message"
+  },
+  {
+    "name": "welcome/tcp-with-file",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"welcome\",\"side\":\"horizon\",\"protocol\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"transport\":\"tcp\",\"frame\":{\"slot_count\":3,\"slot_header_size\":128,\"slot_stride\":704,\"width_max\":8,\"height_max\":8,\"max_planes\":3,\"file\":\"frame-x.bin\"},\"heartbeat_ms\":1000,\"timeout_ms\":3000,\"mod\":\"0.1.0\"}",
+    "error": "bad_message"
+  },
+  {
+    "name": "welcome/heartbeat",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"welcome\",\"side\":\"horizon\",\"protocol\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"transport\":\"shm\",\"frame\":{\"slot_count\":3,\"slot_header_size\":128,\"slot_stride\":704,\"width_max\":8,\"height_max\":8,\"max_planes\":3,\"file\":\"frame-0123456789abcdef0123456789abcdef.bin\",\"size\":2240,\"dev\":\"66306\",\"ino\":\"1234567\"},\"heartbeat_ms\":99,\"timeout_ms\":3000,\"mod\":\"0.1.0\"}",
+    "error": "bad_message"
+  },
+  {
+    "name": "welcome/timeout",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"welcome\",\"side\":\"horizon\",\"protocol\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"transport\":\"shm\",\"frame\":{\"slot_count\":3,\"slot_header_size\":128,\"slot_stride\":704,\"width_max\":8,\"height_max\":8,\"max_planes\":3,\"file\":\"frame-0123456789abcdef0123456789abcdef.bin\",\"size\":2240,\"dev\":\"66306\",\"ino\":\"1234567\"},\"heartbeat_ms\":1000,\"timeout_ms\":1999,\"mod\":\"0.1.0\"}",
+    "error": "bad_message"
+  },
+  {
+    "name": "welcome/max-planes",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"welcome\",\"side\":\"horizon\",\"protocol\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"transport\":\"shm\",\"frame\":{\"slot_count\":3,\"slot_header_size\":128,\"slot_stride\":704,\"width_max\":8,\"height_max\":8,\"max_planes\":0,\"file\":\"frame-0123456789abcdef0123456789abcdef.bin\",\"size\":2240,\"dev\":\"66306\",\"ino\":\"1234567\"},\"heartbeat_ms\":1000,\"timeout_ms\":3000,\"mod\":\"0.1.0\"}",
+    "error": "bad_message"
+  },
+  {
+    "name": "welcome/plane-budget",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"welcome\",\"side\":\"horizon\",\"protocol\":1,\"session\":\"0123456789abcdef0123456789abcdef\",\"transport\":\"shm\",\"frame\":{\"slot_count\":3,\"slot_header_size\":128,\"slot_stride\":4194432,\"width_max\":1024,\"height_max\":1024,\"max_planes\":3,\"file\":\"frame-0123456789abcdef0123456789abcdef.bin\",\"size\":12583424,\"dev\":\"66306\",\"ino\":\"1234567\"},\"heartbeat_ms\":1000,\"timeout_ms\":3000,\"mod\":\"0.1.0\"}",
+    "error": "bad_message"
+  },
+  {
+    "name": "ready/missing-mapping",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"ready\",\"session\":\"0123456789abcdef0123456789abcdef\",\"transport\":\"shm\",\"mapping\":null}",
+    "error": "bad_message"
+  },
+  {
+    "name": "ready/tcp-with-mapping",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"ready\",\"session\":\"0123456789abcdef0123456789abcdef\",\"transport\":\"tcp\",\"mapping\":{\"dev\":\"1\",\"ino\":\"2\",\"size\":2240}}",
+    "error": "bad_message"
+  },
+  {
+    "name": "ready/session",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"ready\",\"session\":\"abc\",\"transport\":\"shm\",\"mapping\":{\"dev\":\"66306\",\"ino\":\"1234567\",\"size\":2240}}",
+    "error": "bad_message"
+  },
+  {
+    "name": "ready_ack/session",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"ready_ack\",\"session\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"}",
+    "error": "bad_message"
+  },
+  {
+    "name": "ping/ts-over-max",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"ping\",\"id\":7,\"ts\":9007199254740992}",
+    "error": "bad_message"
+  },
+  {
+    "name": "error/message-too-long",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"error\",\"code\":\"bad_message\",\"message\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+    "error": "message_too_large"
+  },
+  {
+    "name": "bye/reason-too-long",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"bye\",\"reason\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+    "error": "message_too_large"
+  },
+  {
+    "name": "input/look-range",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"input\",\"seq\":1,\"move\":[0.5,-1.0],\"look\":[3601.0,-3.0],\"wheel\":-2,\"actions\":[\"forward\",\"jump\",\"weapon_1\"]}",
+    "error": "bad_message"
+  },
+  {
+    "name": "input/move-range",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"input\",\"seq\":1,\"move\":[0.5,1.5],\"look\":[12.5,-3.0],\"wheel\":-2,\"actions\":[\"forward\",\"jump\",\"weapon_1\"]}",
+    "error": "bad_message"
+  },
+  {
+    "name": "input/seq-zero",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"input\",\"seq\":0,\"move\":[0.5,-1.0],\"look\":[12.5,-3.0],\"wheel\":-2,\"actions\":[\"forward\",\"jump\",\"weapon_1\"]}",
+    "error": "bad_message"
+  },
+  {
+    "name": "input/duplicate-actions",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"input\",\"seq\":1,\"move\":[0.5,-1.0],\"look\":[12.5,-3.0],\"wheel\":-2,\"actions\":[\"jump\",\"jump\"]}",
+    "error": "bad_message"
+  },
+  {
+    "name": "input/too-many-actions",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"input\",\"seq\":1,\"move\":[0.5,-1.0],\"look\":[12.5,-3.0],\"wheel\":-2,\"actions\":[\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\",\"forward\"]}",
+    "error": "message_too_large"
+  },
+  {
+    "name": "input/unknown-action",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"input\",\"seq\":1,\"move\":[0.5,-1.0],\"look\":[12.5,-3.0],\"wheel\":-2,\"actions\":[\"teleport\"]}",
+    "error": "bad_message"
+  },
+  {
+    "name": "pointer/x-range",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"pointer\",\"seq\":2,\"x\":1.5,\"y\":0.75,\"visible\":true,\"left\":true,\"middle\":false,\"right\":false}",
+    "error": "bad_message"
+  },
+  {
+    "name": "state/fov-range",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"state\",\"seq\":10,\"world_id\":3,\"mode\":\"v1\",\"pos\":[1.5,-64.25,200.0],\"rot\":[90.0,10.0,0.0],\"fov\":180.0,\"feet\":[1.5,-65.25,200.0],\"velocity\":[0.0,1.5,-2.0],\"on_ground\":true}",
+    "error": "bad_message"
+  },
+  {
+    "name": "state/roll-range",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"state\",\"seq\":10,\"world_id\":3,\"mode\":\"v1\",\"pos\":[1.5,-64.25,200.0],\"rot\":[90.0,10.0,361.0],\"fov\":70.0,\"feet\":[1.5,-65.25,200.0],\"velocity\":[0.0,1.5,-2.0],\"on_ground\":true}",
+    "error": "bad_message"
+  },
+  {
+    "name": "state/world-id-zero",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"state\",\"seq\":10,\"world_id\":0,\"mode\":\"v1\",\"pos\":[1.5,-64.25,200.0],\"rot\":[90.0,10.0,0.0],\"fov\":70.0,\"feet\":[1.5,-65.25,200.0],\"velocity\":[0.0,1.5,-2.0],\"on_ground\":true}",
+    "error": "bad_message"
+  },
+  {
+    "name": "hud/weapon-slot",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"hud\",\"seq\":5,\"visible\":true,\"health\":100.0,\"max_health\":100.0,\"style\":{\"rank\":\"S\",\"meter\":0.5,\"score\":1234},\"weapon\":{\"slot\":0,\"name\":\"Revolver\",\"variation\":0,\"alt\":false,\"ammo\":6,\"max_ammo\":6},\"arm\":\"Feedbacker\",\"parry\":{\"warning\":false,\"window_ms\":0},\"notice\":{\"text\":\"\",\"ttl_ms\":0}}",
+    "error": "bad_message"
+  },
+  {
+    "name": "hud/ammo",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"hud\",\"seq\":5,\"visible\":true,\"health\":100.0,\"max_health\":100.0,\"style\":{\"rank\":\"S\",\"meter\":0.5,\"score\":1234},\"weapon\":{\"slot\":1,\"name\":\"Revolver\",\"variation\":0,\"alt\":false,\"ammo\":-2,\"max_ammo\":6},\"arm\":\"Feedbacker\",\"parry\":{\"warning\":false,\"window_ms\":0},\"notice\":{\"text\":\"\",\"ttl_ms\":0}}",
+    "error": "bad_message"
+  },
+  {
+    "name": "hud/rank",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"hud\",\"seq\":5,\"visible\":true,\"health\":100.0,\"max_health\":100.0,\"style\":{\"rank\":\"AAAAA\",\"meter\":0.5,\"score\":1234},\"weapon\":{\"slot\":1,\"name\":\"Revolver\",\"variation\":0,\"alt\":false,\"ammo\":6,\"max_ammo\":6},\"arm\":\"Feedbacker\",\"parry\":{\"warning\":false,\"window_ms\":0},\"notice\":{\"text\":\"\",\"ttl_ms\":0}}",
+    "error": "message_too_large"
+  },
+  {
+    "name": "world/max-y",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"world\",\"id\":3,\"dimension\":\"minecraft:overworld\",\"min_y\":-64,\"max_y\":-65,\"at\":[0.0,64.0,0.0]}",
+    "error": "bad_message"
+  },
+  {
+    "name": "world/dimension",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"world\",\"id\":3,\"dimension\":\"\",\"min_y\":-64,\"max_y\":320,\"at\":[0.0,64.0,0.0]}",
+    "error": "bad_message"
+  },
+  {
+    "name": "world_close/id-zero",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"world_close\",\"id\":0}",
+    "error": "bad_message"
+  },
+  {
+    "name": "player/sky-light",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"player\",\"world_id\":3,\"pos\":[1.0,2.0,3.0],\"rot\":[45.0,-10.0],\"sky_light\":1.5}",
+    "error": "bad_message"
+  },
+  {
+    "name": "section_unload/duplicate",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"section_unload\",\"world_id\":3,\"sections\":[[0,0,0],[0,0,0]]}",
+    "error": "bad_message"
+  },
+  {
+    "name": "block_def/shape",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"block_def\",\"id\":5,\"name\":\"minecraft:stone\",\"solid\":true,\"shape\":\"sphere\"}",
+    "error": "bad_message"
+  },
+  {
+    "name": "switch/seq-zero",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"switch\",\"seq\":0,\"v1\":true,\"reason\":\"toggle\"}",
+    "error": "bad_message"
+  },
+  {
+    "name": "switch_ack/ok-with-error",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"switch_ack\",\"seq\":1,\"v1\":true,\"ok\":true,\"error\":\"nope\"}",
+    "error": "bad_message"
+  },
+  {
+    "name": "switch_ack/fail-without-error",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"switch_ack\",\"seq\":2,\"v1\":false,\"ok\":false}",
+    "error": "bad_message"
+  },
+  {
+    "name": "message/unknown-type",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"nope\"}",
+    "error": "unknown_message"
+  },
+  {
+    "name": "message/missing-type",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"focused\":true}",
+    "error": "bad_message"
+  },
+  {
+    "name": "message/not-an-object",
+    "type": "json",
+    "valid": false,
+    "payload_text": "[1,2,3]",
+    "error": "bad_message"
+  },
+  {
+    "name": "json/duplicate-keys",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"focus\",\"t\":\"focus\",\"focused\":true,\"playing\":false}",
+    "error": "bad_message"
+  },
+  {
+    "name": "json/duplicate-nested-keys",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"hud\",\"seq\":1,\"health\":1.0,\"max_health\":1.0,\"style\":{\"rank\":\"\",\"rank\":\"S\",\"meter\":0.0,\"score\":0},\"weapon\":{\"slot\":1,\"name\":\"\",\"variation\":0,\"alt\":false,\"ammo\":0,\"max_ammo\":0},\"arm\":\"\",\"parry\":{\"warning\":false,\"window_ms\":0},\"notice\":{\"text\":\"\",\"ttl_ms\":0}}",
+    "error": "bad_message"
+  },
+  {
+    "name": "json/bom",
+    "type": "json",
+    "valid": false,
+    "payload_hex": "efbbbf7b2274223a22666f637573222c22666f6375736564223a747275652c22706c6179696e67223a747275657d",
+    "error": "bad_message",
+    "why": "a byte-order mark is not allowed"
+  },
+  {
+    "name": "json/invalid-utf8",
+    "type": "json",
+    "valid": false,
+    "payload_hex": "7b2274223a22627965222c22726561736f6e223a22ff227d",
+    "error": "bad_message",
+    "why": "payload is not valid UTF-8"
+  },
+  {
+    "name": "json/deep-nesting",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"focus\",\"focused\":true,\"playing\":false,\"x\":{\"a\":{\"b\":{\"c\":{}}}}}",
+    "error": "bad_message"
+  },
+  {
+    "name": "json/trailing-data",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"t\":\"focus\",\"focused\":true,\"playing\":true} {}",
+    "error": "bad_message"
+  },
+  {
+    "name": "json/oversize",
+    "type": "json",
+    "valid": false,
+    "payload_repeat": {
+      "byte": 32,
+      "count": 16385
+    },
+    "error": "message_too_large",
+    "why": "JSON payload cap is 16384 bytes"
+  }
+]

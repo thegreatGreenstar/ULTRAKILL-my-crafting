@@ -1,0 +1,139 @@
+[
+  {
+    "name": "segment/valid",
+    "type": "segment_header",
+    "valid": true,
+    "payload_hex": "554b4d4353454731010040000403020101000000030000008000000000040000800c000000000000000102030405060708090a0b0c0d0e0f0000000000000000"
+  },
+  {
+    "name": "segment/bad-magic",
+    "type": "segment_header",
+    "valid": false,
+    "payload_hex": "554b4d4353454732010040000403020101000000030000008000000000040000800c000000000000000102030405060708090a0b0c0d0e0f0000000000000000",
+    "error": "frame_invalid"
+  },
+  {
+    "name": "segment/version",
+    "type": "segment_header",
+    "valid": false,
+    "payload_hex": "554b4d4353454731020040000403020101000000030000008000000000040000800c000000000000000102030405060708090a0b0c0d0e0f0000000000000000",
+    "error": "frame_invalid"
+  },
+  {
+    "name": "segment/header-size",
+    "type": "segment_header",
+    "valid": false,
+    "payload_hex": "554b4d435345473101003f000403020101000000030000008000000000040000800c000000000000000102030405060708090a0b0c0d0e0f0000000000000000",
+    "error": "frame_invalid"
+  },
+  {
+    "name": "segment/endian",
+    "type": "segment_header",
+    "valid": false,
+    "payload_hex": "554b4d4353454731010040000102030401000000030000008000000000040000800c000000000000000102030405060708090a0b0c0d0e0f0000000000000000",
+    "error": "frame_invalid"
+  },
+  {
+    "name": "segment/layout",
+    "type": "segment_header",
+    "valid": false,
+    "payload_hex": "554b4d4353454731010040000403020102000000030000008000000000040000800c000000000000000102030405060708090a0b0c0d0e0f0000000000000000",
+    "error": "frame_invalid"
+  },
+  {
+    "name": "segment/slot-count",
+    "type": "segment_header",
+    "valid": false,
+    "payload_hex": "554b4d4353454731010040000403020101000000020000008000000000040000800c000000000000000102030405060708090a0b0c0d0e0f0000000000000000",
+    "error": "frame_invalid"
+  },
+  {
+    "name": "segment/slot-header",
+    "type": "segment_header",
+    "valid": false,
+    "payload_hex": "554b4d4353454731010040000403020101000000030000007f00000000040000800c000000000000000102030405060708090a0b0c0d0e0f0000000000000000",
+    "error": "frame_invalid"
+  },
+  {
+    "name": "segment/stride-units",
+    "type": "segment_header",
+    "valid": false,
+    "payload_hex": "554b4d43534547310100400004030201010000000300000080000000e8030000380c000000000000000102030405060708090a0b0c0d0e0f0000000000000000",
+    "error": "frame_invalid"
+  },
+  {
+    "name": "segment/stride-range",
+    "type": "segment_header",
+    "valid": false,
+    "payload_hex": "554b4d43534547310100400004030201010000000300000080000000400000004001000000000000000102030405060708090a0b0c0d0e0f0000000000000000",
+    "error": "frame_invalid"
+  },
+  {
+    "name": "segment/size",
+    "type": "segment_header",
+    "valid": false,
+    "payload_hex": "554b4d43534547310100400004030201010000000300000080000000000400000100000000000000000102030405060708090a0b0c0d0e0f0000000000000000",
+    "error": "frame_invalid"
+  },
+  {
+    "name": "segment/reserved",
+    "type": "segment_header",
+    "valid": false,
+    "payload_hex": "554b4d4353454731010040000403020101000000030000008000000000040000800c000000000000000102030405060708090a0b0c0d0e0f0100000000000000",
+    "error": "frame_invalid"
+  },
+  {
+    "name": "mailbox/initial",
+    "type": "mailbox",
+    "valid": true,
+    "payload_hex": "00000000",
+    "expect": {
+      "front": 0,
+      "back": 0,
+      "new": false
+    }
+  },
+  {
+    "name": "mailbox/taken",
+    "type": "mailbox",
+    "valid": true,
+    "payload_hex": "06000000",
+    "expect": {
+      "front": 2,
+      "back": 1,
+      "new": false
+    }
+  },
+  {
+    "name": "mailbox/published",
+    "type": "mailbox",
+    "valid": true,
+    "payload_hex": "16000000",
+    "expect": {
+      "front": 2,
+      "back": 1,
+      "new": true
+    }
+  },
+  {
+    "name": "mailbox/front-three",
+    "type": "mailbox",
+    "valid": false,
+    "payload_hex": "03000000",
+    "error": "frame_invalid"
+  },
+  {
+    "name": "mailbox/back-three",
+    "type": "mailbox",
+    "valid": false,
+    "payload_hex": "0c000000",
+    "error": "frame_invalid"
+  },
+  {
+    "name": "mailbox/reserved",
+    "type": "mailbox",
+    "valid": false,
+    "payload_hex": "20000000",
+    "error": "frame_invalid"
+  }
+]
