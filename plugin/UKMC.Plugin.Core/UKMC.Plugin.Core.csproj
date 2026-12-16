@@ -7,6 +7,8 @@
     <Nullable>disable</Nullable>
     <AssemblyName>UKMC.Plugin.Core</AssemblyName>
     <RootNamespace>UKMC.Plugin</RootNamespace>
+    <!-- The mailbox compare-and-swap needs a pointer into the mapped view. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>

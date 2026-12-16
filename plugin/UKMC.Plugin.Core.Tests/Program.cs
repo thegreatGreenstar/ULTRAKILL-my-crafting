@@ -8,8 +8,14 @@ internal static class Program
 {
     private static int failures;
 
-    private static int Main()
+    private static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--emit")
+        {
+            FrameTests.Emit(args[1]);
+            return 0;
+        }
+
         Run("identity is stable", IdentityIsStable);
         Run("transport names round-trip", TransportNamesRoundTrip);
         Run("defaults validate", DefaultsValidate);
@@ -18,6 +24,7 @@ internal static class Program
         Run("startup report describes the link", StartupReportDescribesLink);
         Run("startup report never carries a token", StartupReportHasNoSecret);
         Run("startup report rejects bad options", StartupReportRejectsBadOptions);
+        FrameTests.Register(Run);
 
         Console.WriteLine(failures == 0
             ? "all plugin core tests pass"
