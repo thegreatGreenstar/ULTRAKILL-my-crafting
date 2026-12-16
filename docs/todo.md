@@ -67,8 +67,6 @@ Parent: [Protocol and transport: versioned local link between mod and plugin (#2
 
 | Issue | What it adds |
 | --- | --- |
-| [#21](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/21) | Frame transport decision |
-| [#22](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/22) | `docs/protocol.md` with framing, handshake, messages and frame format |
 | [#23](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/23) | Protocol types and round-trip tests on both sides |
 | [#24](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/24) | Fake Horizon and fake ULTRAKILL peers |
 

@@ -42,7 +42,7 @@ These commands are targets. Add each one here and to `AGENTS.md` when its projec
 * Rust native mod: `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test`.
 * Horizon API reference: `cargo doc -p horizon-mod-api --no-deps` against the pinned Horizon checkout.
 * C# plugin: `dotnet build` against the assemblies in the local ULTRAKILL `Managed` folder or against stubs in tests.
-* Protocol: shared schema fixtures and round-trip tests on both halves.
+* Protocol: shared schema fixtures compared as parsed values and round-trip tests on both halves.
 * Documentation: the checks above, plus `tests/test_protocol_doc.py` for the required sections, complete Index, message and error names, and contiguous binary layout tables in `docs/protocol.md`.
 
 ## Test levels
