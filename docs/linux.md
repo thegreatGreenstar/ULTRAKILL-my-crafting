@@ -36,6 +36,7 @@ On Linux:
 * ULTRAKILL runs its Windows build under Proton, with BepInEx 5 in the prefix, the same way BepInEx mods already run for this game.
 * The Horizon mod is a native Rust `.hmod` and talks to the plugin over a cross-platform local transport.
 * Minecraft never runs inside a Wine prefix. The issue 49 recipe is not needed.
+* The Steam Linux Runtime container shares the host `/dev/shm` with the game. On 2026-12-15 the host `/dev/shm` was tmpfs device 0:28, and the live container's mount table showed the same device mounted read-write at `/dev/shm`, so a memory-mapped file there is visible to both the native mod and the Proton plugin. `/run/user/1000` is not a writable shared path, and `/tmp` is not relied on. The r2modman Flatpak is not in the launch chain: the Steam launch option runs `web_start_wrapper.sh`, which `exec`s `%command%` with no `flatpak run`, `flatpak-spawn` or `bwrap`.
 
 That removes the `kernel32` failure at the source. The picture path, input path and focus handling move into our own protocol and plugin code instead of Win32 shared memory [UKP-49], [UKP-15].
 
