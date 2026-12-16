@@ -1,8 +1,9 @@
 # Build output
-/target/
+target/
 **/*.rs.bk
 *.hmod
 .horizon/
+Cargo.lock
 bin/
 obj/
 

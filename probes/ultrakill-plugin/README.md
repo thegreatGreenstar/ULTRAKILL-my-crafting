@@ -20,6 +20,7 @@ All probes are disabled and excluded by default. They are debug-only extras insi
 | --- | --- | --- | --- | --- |
 | Menu overlay | `menu/` | A plugin can inject a UGUI image into the Main Menu's root Canvas | Disabled | Proven 2026-12-15 |
 | Frame mapping | `frame/` | A plugin can capture the gameplay screen and publish it through `/dev/shm` for a native process | Disabled | Proven 2026-12-15 |
+| Link | `link/` | A plugin can handshake with the native link probe, send state and inject input | Disabled | Proven 2026-12-16 |
 
 Read the probe's own README for its exact commands and expected output.
 
@@ -89,3 +90,7 @@ On 2026-12-15, with ULTRAKILL under Proton and BepInEx 5.4.23.5:
 
 * The menu probe injected its checkerboard under the Main Menu Canvas and it was visible on screen.
 * The frame probe launched into `uk_construct`, captured 1024x576 RGBA frames, wrote them to `Z:\dev\shm\ukmc-frame.bin`, and a native reader produced a valid PNG from `/dev/shm/ukmc-frame.bin`. Frame 48 was the loaded sandbox.
+
+On 2026-12-16, with the native link probe running in Horizon and ULTRAKILL under Proton:
+
+* The link probe completed the version 1 handshake, received `forward`, `weapon_1` and `fire` input, moved V1 and fired the revolver, and sent 59 `state` messages to the mod. The transcripts are in [docs/linux.md](../../docs/linux.md#the-link-proof).
