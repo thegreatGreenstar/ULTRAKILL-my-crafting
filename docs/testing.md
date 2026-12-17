@@ -49,6 +49,14 @@ cd mod && cargo fmt --check && cargo clippy --all-targets -- -D warnings && carg
 cd mod && cargo horizon-mod build && cargo horizon-mod check target/horizon-mod/ukmc_horizon.hmod
 ```
 
+The packaged mod also loads in the installed Horizon on Linux. The launcher refuses a path dependency outside the mod folder, so the protocol crate is staged inside it for the load build (the full recipe is in [mod/README.md](../mod/README.md)):
+
+```sh
+horizon-launcher native-build <staged-mod-folder> --trust-native-code
+```
+
+A headless run in a virtual KWin session then starts the client with the prepared 26.3 resources and a world, and `tools/fake_peers/fake_ultrakill.py` connects to the mod's link. On 2026-12-16 that run drew the V1 picture and HUD, opened the settings screen with Escape back to the picture, delivered 64 input snapshots, and ended the session. Horizon 7ec3f5b does not surface native mod log lines in `latest.log`, so the mod also writes lifecycle lines to `/dev/shm/ukmc-<uid>/lifecycle.log`: the run shows `start`, `ready protocol=1 transport=Shm` and `stop`, and no token.
+
 It covers the frame sender: the slot bytes are compared with the shared fixtures, the exchange mailbox runs under a real producer and consumer thread pair, the TCP fallback is checked for newest-frame coalescing, and a source scan asserts that the frame path has no Win32 import. It also covers the focus policy: the mod's `focus` report gates input and the pointer, a release fires once on the losing edge, the `always` config source bypasses the report, and a source scan asserts that the shipped plugin has no Win32 window import. When the .NET SDK is present, `tests/test_frame_sender_interop.py` emits a scripted sender run and replays the segment, slot and frame record through `tools/fake_peers/wire.py`, so the C# bytes are checked by the independent Python contract. `tests/test_frame_link_interop.py` goes further and runs the plugin-side link harness in the same test project against `tools/fake_peers/fake_horizon.py`: the C# sender completes the handshake and delivers verified frames over both the shared mailbox and TCP records, and the fake Horizon peer checks each frame's pixels before reporting PASS. The plugin host itself still builds against the local game assemblies:
 
 ```sh

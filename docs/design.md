@@ -17,7 +17,7 @@
 * [Decisions log](#decisions-log)
 * [Open questions](#open-questions)
 
-The project is in the documentation phase. This page records the intended architecture, the facts behind it and the choices still open. Everything marked proposed is not built. Horizon API details live in [docs/horizon.md](horizon.md), Linux details in [docs/linux.md](linux.md), and the upstream reference in [docs/upstream.md](upstream.md).
+The project is in its first implementation phase. The native mod lives under `mod/`, the shared protocol under `protocol/`, and the ULTRAKILL plugin under `plugin/`. Everything marked proposed is not built. Horizon API details live in [docs/horizon.md](horizon.md), Linux details in [docs/linux.md](linux.md), and the upstream reference in [docs/upstream.md](upstream.md).
 
 Changes follow one rule: do it right the first time. Where a choice is expensive to reverse, such as a protocol field, a host API shape or the logging model, take the correct design up front and check it with a probe or a test before more code depends on it. A shortcut that has to be rebuilt later costs more than the first correct version.
 
@@ -54,7 +54,7 @@ Planned hook and host use, checked against the pinned API crate [HORIZON-API]:
 | Start and stop the link | `client_setup`, `client_stopping` | Proposed |
 | Poll snapshots and upload textures | `client_tick_post` with `&mut dyn ClientHost` | Proposed |
 | Draw HUD, meters, crosshair | `gui_render_post` with `DrawContext::fill`, `text`, `sprite`, `quad` | Proposed |
-| Full-window picture | `mod_screen_open` with `screen_render_post` and `render_frame` cancel to `gui_only` | Chosen by the texture probe |
+| Full-window picture | `mod_screen_open` with `screen_render_post`, no `render_frame` cancel | Chosen by the texture probe; the cancel was dropped after the in-game dynamic-texture check |
 | Read keys and mouse buttons | `input_key`, `key_mapping_pre`, `mouse_button_pre`, `mouse_scrolling` | Probed: all four hooks and their cancels, with physical keys covered on a desktop run |
 | Look and movement | `player_turn`, `movement_input`, `set_mapping_down`, `click_mapping` | Probed: `player_turn` (fires every frame, not on a mod screen) and `movement_input`; the two mapping calls are from the API docs |
 | Raw pointer motion and screen input | `mod_screen_open`, `mod_screen_grab_pointer`, `mod_screen_mouse_motion`, `screen_*` hooks | Probed: screen open, grab, screen key and mouse hooks, and raw motion on the desktop run |
@@ -94,6 +94,8 @@ Two candidate ways to show V1's view:
 * **Mod screen.** Open with `mod_screen_open`, return `Flow::Cancel` from `render_frame` so only HUD and screens draw over black, and draw the picture in `screen_render_post`. This frees the normal mouse for `mod_screen_mouse_motion` and `mod_screen_grab_pointer`, but Escape closes the screen unless intercepted.
 
 The probe on 2026-12-15 measured both GUI routes: `gui_render_post` drew a dynamic texture directly, and a screen opened with `mod_screen_open` drew it in `screen_render_post` while `render_frame` returned `Flow::Cancel` for `gui_only` and the world was not drawn. So the full-window picture uses the mod screen, which also gives raw pointer motion, and `gui_render_post` stays for HUD elements over the world. Details are in [docs/horizon.md](horizon.md#drawing-overlays).
+
+The in-game run on 2026-12-16 found that the `render_frame` cancel cannot be combined with a live picture. Horizon's `gui_only` path appends the map and text patches to the HUD batch but not `dynamic_textures.patches`, so a dynamic texture updated while the cancel is active keeps drawing its last uploaded pixels ([HORIZON-API]). The mod therefore leaves `render_frame` alone: the world renders behind the opaque picture screen. The picture still covers the window and the pointer still comes from the screen, at the cost of drawing the world underneath.
 
 Normal Minecraft play with V1 HUD, arms and weapons drawn over the visible world uses `gui_render_post` primitives and small sprites. That hook also runs over open screens (the probe overlay drew over the creative inventory), so the overlay checks `playing()` or the open screen first and leaves menus to the game. The existing Horizon modding docs do not cover a custom post-processing pass over the world. WGSL pipelines only draw world quads with block or item atlas sprites [HORIZON-API].
 
@@ -203,7 +205,8 @@ On the plugin side, BepInEx's plugin object is destroyed on a scene load while t
 | 2026-12-15 | Keep the two-process design | Keeps the real game and its content out of the mod and the repository |
 | 2026-12-15 | On Linux, Horizon runs native and ULTRAKILL runs under Proton | Removes the Wine-prefix boundary that broke upstream's picture path [UKP-15], [UKP-49] |
 | 2026-12-15 | Native code may use threads, loopback sockets and child processes | A probe at Horizon commit dd042ad proved all three on Linux; Horizon documents no host API for them and native code is unsandboxed (docs/horizon.md) |
-| 2026-12-15 | Full-window picture uses `mod_screen_open` with `render_frame` cancel to `gui_only` and `screen_render_post`; HUD overlays use `gui_render_post` | Both routes drew a dynamic texture in the probe, and the screen route skips world rendering and gives raw pointer motion (docs/horizon.md) |
+| 2026-12-15 | Full-window picture uses `mod_screen_open` with `screen_render_post`; HUD overlays use `gui_render_post` | Both routes drew a dynamic texture in the probe, and the screen route gives raw pointer motion (docs/horizon.md) |
+| 2026-12-16 | The picture screen does not cancel `render_frame` | Horizon 7ec3f5b's `gui_only` path skips `dynamic_textures.patches`, so an updated picture texture was never uploaded while the cancel was active; with the world drawn behind the opaque screen the texture updates every frame (verified in game: the drawn frame matched the last published frame) |
 | 2026-12-16 | Rewrite the plugin link half against [docs/protocol.md](protocol.md) instead of porting UKPassthrough's C# sources | Upstream's link is a WebSocket JSON protocol at version 35 with Win32-bound frame, window and input pieces, while our version 1 contract is framed TCP records and a shared frame mailbox. A clean rewrite avoids carrying an incompatible protocol and keeps the MIT attribution simple |
 | 2026-12-16 | Split the plugin into a net472 BepInEx host and a netstandard2.0 core | The host needs BepInEx, Harmony and Unity. Settings, the startup report and the future link logic stay testable without the game |
 | 2026-12-15 | Frame transport is a file-backed shared mapping with a three-slot exchange mailbox plus a loopback TCP control channel (direction option b), with TCP frames as a fallback | Newest-frame-wins without a torn read or a blocked socket, and a file path is what crosses native Linux and Proton [UKP-49]. On Linux the file is on tmpfs and on Windows it will be a named pagefile-backed section [MS-FILEMAP]. Pages are excluded from core dumps and locked when possible, so the design does not claim the mapping can never be swapped [TMPFS], [MLOCK], [MADVISE]. Shared memory is chosen for latency and backpressure, not bandwidth, and option (a) stays implementable behind the same header |
