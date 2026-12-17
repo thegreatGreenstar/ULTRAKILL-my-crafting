@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! The V1 picture: one 1024x576 dynamic texture uploaded from the newest link
-//! frame, drawn full-window on a mod screen while `render_frame` cancels the
-//! world to `gui_only`. The size route is (a) from `docs/direction.md`: render
+//! frame, drawn with its alpha over the Minecraft world in `gui_render_post`
+//! and on the optional full-window picture screen. The size route is (a) from
+//! `docs/direction.md`: render
 //! at a 1024-pixel longest side and upscale in `sprite`, because one RGBA frame
 //! is 2.36 MB inside the 4 MiB budget and a 1024x576 update measured 50 to 60
 //! microseconds in the Horizon texture probe.
@@ -35,29 +36,18 @@ impl Picture {
         host: &mut dyn ClientHost,
         settings: &Settings,
         frame: Option<Frame>,
-        open_allowed: bool,
+        _open_allowed: bool,
     ) {
         let mode = mode(settings);
         let screen = settings.screen();
         if !host.playing() && host.mod_screen() != Some(MOD_ID) {
             return;
         }
-        if mode == WorldMode::V1 {
-            if open_allowed
-                && screen != Screen::Settings
-                && host.mod_screen() != Some(MOD_ID)
-                && host.current_screen().is_none()
-            {
-                let opened = host.mod_screen_open(MOD_ID);
-                if opened {
-                    settings.set_screen(Screen::Picture);
-                    let grabbed = host.mod_screen_grab_pointer(MOD_ID, true);
-                    log::info!(target: TARGET, "picture screen opened, pointer grabbed={grabbed}");
-                } else {
-                    log::debug!(target: TARGET, "picture screen could not open yet");
-                }
-            }
-        } else if host.mod_screen() == Some(MOD_ID) && screen == Screen::Picture {
+        // The Minecraft world stays the play surface in V1 mode, as upstream
+        // keeps Minecraft's picture and composites V1's view into it. The
+        // full-window picture screen is not opened automatically; the HUD
+        // draws over the world instead.
+        if mode != WorldMode::V1 && host.mod_screen() == Some(MOD_ID) && screen == Screen::Picture {
             let _ = host.mod_screen_grab_pointer(MOD_ID, false);
             host.mod_screen_close(MOD_ID);
             settings.set_screen(Screen::None);
@@ -99,6 +89,33 @@ impl Picture {
                 self.created.store(false, Ordering::Release);
             }
         }
+    }
+
+    /// Draw the V1 weapon and arms over the world, with the frame's alpha.
+    /// Called from `gui_render_post`, before the HUD.
+    pub fn draw_overlay(
+        &self,
+        host: &dyn ClientHost,
+        draw: &mut dyn DrawContext,
+        settings: &Settings,
+    ) {
+        if mode(settings) != WorldMode::V1 || !host.playing() {
+            return;
+        }
+        if !self.created.load(Ordering::Acquire) {
+            return;
+        }
+        let size = draw.size();
+        if size[0] < 1.0 || size[1] < 1.0 {
+            return;
+        }
+        let dst = fit_16_9(size);
+        let _ = draw.sprite(
+            TEXTURE,
+            [0.0, 0.0, FRAME_WIDTH as f32, FRAME_HEIGHT as f32],
+            dst,
+            None,
+        );
     }
 
     /// Draw the picture on our own mod screen only.

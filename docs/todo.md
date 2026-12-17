@@ -74,6 +74,7 @@ Parent: [Horizon mod: native shell, link lifecycle and display (#6)](https://git
 | [#11](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/11) | V1 controls, pointer grab, Escape and inventory |
 | [#12](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/12) | Settings screen and F7 V1/Steve switch |
 | [#13](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/13) | Build, check and load the `.hmod` in the local launcher |
+| [#55](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/55) | Picture effects (nails, dash and slam trails), frame rate and latency |
 
 ## Area 3: ULTRAKILL plugin and Linux
 
@@ -85,7 +86,7 @@ Parent: [ULTRAKILL plugin: port the BepInEx half to Linux and Proton (#14)](http
 | [#16](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/16) | Cross-platform frame sender replacing `SharedFrame.cs` |
 | [#17](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/17) | Audit `Window.cs` and `InputFeeder.cs` under Proton |
 | [#18](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/18) | Plugin link client and state/input loop |
-| [#19](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/19) | Linux smoke test: Horizon native plus ULTRAKILL under Proton |
+| [#19](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/19) | Linux smoke test: Horizon native plus ULTRAKILL under Proton (passed 2026-12-17, record in [linux.md](linux.md#the-integrated-smoke-test)) |
 
 ## Area 4: Protocol and transport
 
@@ -95,6 +96,7 @@ Parent: [Protocol and transport: versioned local link between mod and plugin (#2
 | --- | --- |
 | [#23](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/23) | Protocol types and round-trip tests on both sides |
 | [#24](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/24) | Fake Horizon and fake ULTRAKILL peers |
+| [#54](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/54) | Shared mapping identity across the native/Proton boundary |
 
 ## Area 5: Gameplay parity
 

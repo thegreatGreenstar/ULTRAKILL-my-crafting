@@ -4,9 +4,8 @@
 //! parry warning and notices. Every text sits on a translucent dark panel with
 //! a shadow, so it stays readable over dark and bright backgrounds.
 //!
-//! The version 1 `hud` message carries no stamina or hard-damage field, so
-//! those two bars cannot be drawn from live values yet. They are named in the
-//! pull request rather than faked from health.
+//! Text is measured with `DrawContext::text_width` and clipped to its panel,
+//! so a long weapon or notice line never leaves the window.
 
 use mod_api::{ClientHost, DrawContext};
 use ukmc_protocol::message::{Hud, WorldMode};
@@ -176,44 +175,83 @@ fn style(draw: &mut dyn DrawContext, layout: Layout, hud: &Hud) {
 fn weapon(draw: &mut dyn DrawContext, layout: Layout, hud: &Hud) {
     let rect = layout.weapon;
     panel(draw, rect);
+    let _ = draw.push_clip(rect);
+    let flags = format!(
+        "{}{}",
+        hud.weapon.variation,
+        if hud.weapon.alt { " alt" } else { "" }
+    );
+    let flags = flags.trim();
+    let inner = (rect[2] - layout.gap * 2.0).max(0.0);
+    let flags_room = if flags.is_empty() {
+        0.0
+    } else {
+        draw.text_width(flags) + layout.gap
+    };
     let name = if hud.weapon.name.is_empty() {
         format!("Slot {}", hud.weapon.slot)
     } else {
         hud.weapon.name.clone()
     };
+    let name = fit_text(&name, inner - flags_room, |text| draw.text_width(text));
     draw.text(
         &name,
         [rect[0] + layout.gap, rect[1] + layout.gap * 0.5],
         WHITE,
         true,
     );
-    let ammo = if hud.weapon.ammo < 0 {
-        "heat".to_string()
-    } else if hud.weapon.max_ammo > 0 {
-        format!("{}/{}", hud.weapon.ammo, hud.weapon.max_ammo)
-    } else {
-        hud.weapon.ammo.to_string()
-    };
+    let ammo = ammo_label(hud.weapon.ammo, hud.weapon.max_ammo);
     draw.text(
         &ammo,
         [rect[0] + layout.gap, rect[1] + rect[3] * 0.5],
         STYLE,
         true,
     );
-    let flags = format!(
-        "{}{}",
-        hud.weapon.variation,
-        if hud.weapon.alt { " alt" } else { "" }
-    );
-    draw.text(
-        flags.trim(),
-        [
-            rect[0] + rect[2] - layout.gap - flags.trim().len() as f32 * layout.char_width,
-            rect[1] + rect[3] * 0.5,
-        ],
-        WHITE,
-        true,
-    );
+    if !flags.is_empty() {
+        draw.text(
+            flags,
+            [
+                (rect[0] + rect[2] - layout.gap - draw.text_width(flags)).max(rect[0] + layout.gap),
+                rect[1] + rect[3] * 0.5,
+            ],
+            WHITE,
+            true,
+        );
+    }
+
+    let _ = draw.pop_clip();
+}
+
+/// Cut `text` to what fits `room` under `measure`, so it never leaves its panel.
+fn fit_text(text: &str, room: f32, measure: impl Fn(&str) -> f32) -> String {
+    if measure(text) <= room {
+        return text.to_string();
+    }
+
+    let mut out = String::new();
+    for ch in text.chars() {
+        let mut candidate = out.clone();
+        candidate.push(ch);
+        if measure(&candidate) > room {
+            break;
+        }
+
+        out = candidate;
+    }
+
+    out
+}
+
+/// The weapon's ammo line. A negative ammo means the game has no generic
+/// count for this weapon, so nothing is shown instead of a made-up label.
+fn ammo_label(ammo: i32, max_ammo: i32) -> String {
+    if ammo < 0 {
+        String::new()
+    } else if max_ammo > 0 {
+        format!("{ammo}/{max_ammo}")
+    } else {
+        ammo.to_string()
+    }
 }
 
 fn parry(draw: &mut dyn DrawContext, layout: Layout, hud: &Hud) {
@@ -242,7 +280,7 @@ fn notice(draw: &mut dyn DrawContext, layout: Layout, hud: &Hud) {
     if hud.notice.text.is_empty() {
         return;
     }
-    let width = (hud.notice.text.len() as f32 * layout.char_width).min(layout.size[0] * 0.9);
+    let width = draw.text_width(&hud.notice.text).min(layout.size[0] * 0.9);
     let rect = [
         (layout.size[0] - width) * 0.5,
         layout.size[1] * 0.72,
@@ -250,12 +288,14 @@ fn notice(draw: &mut dyn DrawContext, layout: Layout, hud: &Hud) {
         layout.unit * 10.0,
     ];
     panel(draw, rect);
+    let _ = draw.push_clip(rect);
     draw.text(
         &hud.notice.text,
         [rect[0] + layout.gap, rect[1] + layout.gap * 0.5],
         NOTICE,
         true,
     );
+    let _ = draw.pop_clip();
 }
 
 fn crosshair(draw: &mut dyn DrawContext, layout: Layout) {
@@ -278,15 +318,17 @@ fn status(draw: &mut dyn DrawContext, layout: Layout, snapshot: &crate::link::Sn
     let Some(line) = snapshot.status_summary() else {
         return;
     };
-    let width = (line.len() as f32 * layout.char_width).min(layout.size[0] * 0.9);
+    let width = draw.text_width(&line).min(layout.size[0] * 0.9);
     let rect = [layout.gap, layout.gap, width, layout.unit * 10.0];
     panel(draw, rect);
+    let _ = draw.push_clip(rect);
     draw.text(
         &line,
         [rect[0] + layout.gap * 0.5, rect[1] + layout.gap * 0.5],
         WHITE,
         true,
     );
+    let _ = draw.pop_clip();
 }
 
 /// Positions in GUI pixels, derived from the drawable size so the HUD keeps
@@ -397,5 +439,24 @@ mod tests {
         assert!((locked[2] - 50.0).abs() < 0.01);
         assert_eq!(locked_rect(rect, 200.0, 100.0).unwrap(), rect);
         assert_eq!(locked_rect(rect, 10.0, 0.0), None);
+    }
+
+    #[test]
+    fn long_weapon_names_are_cut_to_the_panel() {
+        let measure = |text: &str| text.chars().count() as f32 * 6.0;
+        assert_eq!(fit_text("abc", 30.0, measure), "abc");
+        assert_eq!(
+            fit_text("Railcannon Electric(Clone)", 30.0, measure),
+            "Railc"
+        );
+        assert_eq!(fit_text("abc", 0.0, measure), "");
+    }
+
+    #[test]
+    fn ammo_shows_only_a_real_count() {
+        assert_eq!(ammo_label(6, 12), "6/12");
+        assert_eq!(ammo_label(3, 0), "3");
+        // Not applicable is blank, never a made-up "heat" label.
+        assert_eq!(ammo_label(-1, -1), "");
     }
 }
