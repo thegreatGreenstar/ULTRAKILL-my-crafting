@@ -97,6 +97,22 @@ impl Default for Snapshot {
     }
 }
 
+impl Snapshot {
+    /// A short link line for the HUD, or `None` when the link is quiet.
+    pub fn status_summary(&self) -> Option<String> {
+        match &self.status {
+            LinkStatus::Stopped => None,
+            LinkStatus::Listening { port } => Some(format!("ULTRAKILL link listening on {port}")),
+            LinkStatus::Handshaking => Some("ULTRAKILL link handshaking".into()),
+            LinkStatus::Connected { .. } => self
+                .last_error
+                .as_ref()
+                .map(|error| format!("ULTRAKILL link: {error}")),
+            LinkStatus::Failed { detail } => Some(format!("ULTRAKILL link failed: {detail}")),
+        }
+    }
+}
+
 /// Shared between the worker and every hook.
 pub struct Shared {
     inner: Mutex<Snapshot>,

@@ -7,15 +7,17 @@
 //! capture and the V1/Steve switch. The ULTRAKILL side lives under `plugin/`.
 
 mod frame;
+mod hud;
 mod link;
 mod picture;
 
 use std::sync::Mutex;
 
+use hud::Overlay;
 use link::{Link, LinkConfig, LinkStatus, TARGET};
 use mod_api::{
-    ClientHost, ClientSetupEvent, ClientStoppingEvent, ClientTickPostEvent, Flow, Hooks,
-    RenderFrameEvent, ScreenRenderPostEvent, Text,
+    ClientHost, ClientSetupEvent, ClientStoppingEvent, ClientTickPostEvent, Flow,
+    GuiRenderPostEvent, Hooks, RenderFrameEvent, ScreenRenderPostEvent, Text,
 };
 use picture::Picture;
 use ukmc_protocol::message::{Focus, Message, World, WorldClose};
@@ -27,6 +29,7 @@ pub const MOD_ID: &str = "ukmc_horizon";
 struct Mod {
     link: Link,
     picture: Picture,
+    hud: Overlay,
     last_status: Mutex<Option<LinkStatus>>,
     world: Mutex<WorldSync>,
 }
@@ -67,6 +70,12 @@ impl Hooks for Mod {
 
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
         self.picture.draw(host, event.draw);
+    }
+
+    fn gui_render_post(&self, host: &dyn ClientHost, event: &mut GuiRenderPostEvent<'_>) {
+        let shared = self.link.shared();
+        let mode = shared.snapshot().requested_mode;
+        self.hud.draw(host, event.batch, &shared, mode);
     }
 
     fn render_frame(&self, host: &dyn ClientHost, _: &mut RenderFrameEvent) -> Flow {

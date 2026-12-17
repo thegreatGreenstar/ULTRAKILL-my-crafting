@@ -148,22 +148,28 @@ fn run_transport(transport: &str) {
     let child = spawn_fake(&dir, transport, &["--frames", "5"]);
     let shared = link.shared();
     let mut frames = Vec::new();
+    let mut seen_state = None;
+    let mut seen_hud = None;
     let start = Instant::now();
-    let mut exited = false;
     while start.elapsed() < Duration::from_secs(30) {
         if let Some(frame) = shared.take_frame() {
             frames.push(frame);
+        }
+        let current = shared.snapshot();
+        if seen_state.is_none() {
+            seen_state = current.state.clone();
+        }
+        if seen_hud.is_none() {
+            seen_hud = current.hud.clone();
         }
         if shared.status() == LinkStatus::Stopped {
             break;
         }
         if frames.last().is_some_and(|frame| frame.id >= 5) {
-            exited = true;
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    let _ = exited;
     let (stdout, stderr) = finish(child, Duration::from_secs(20));
     // Drain whatever the mailbox still holds after the peer exited.
     while let Some(frame) = shared.take_frame() {
@@ -195,6 +201,20 @@ fn run_transport(transport: &str) {
     }
     assert_eq!(last, 5, "the newest frame did not arrive over {transport}");
     assert!(shared.frame_count() >= 1);
+    // The plugin's live state and HUD reach the snapshot the HUD draws from.
+    let state = seen_state
+        .clone()
+        .unwrap_or_else(|| panic!("no state snapshot: {seen_state:?}"));
+    assert_eq!(state.world_id, 1);
+    assert_eq!(state.mode, ukmc_protocol::message::WorldMode::V1);
+    let hud = seen_hud
+        .clone()
+        .unwrap_or_else(|| panic!("no HUD snapshot: {seen_hud:?}"));
+    assert_eq!(hud.health, 100.0);
+    assert_eq!(hud.max_health, 100.0);
+    assert_eq!(hud.style.rank, "D");
+    assert_eq!(hud.weapon.name, "Revolver");
+    assert_eq!(hud.weapon.ammo, 6);
     let token = rendezvous.token;
     assert!(
         !stdout.contains(&token) && !stderr.contains(&token),
