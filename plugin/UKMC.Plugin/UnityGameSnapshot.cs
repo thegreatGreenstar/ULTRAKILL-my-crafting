@@ -51,19 +51,34 @@ namespace UKMC.Plugin.BepInEx
                 return null;
             }
 
+            // A menu camera is not a pose worth following: sending it would
+            // drag the Minecraft player around while the game is in its menu.
+            string scene = SceneHelper.CurrentScene;
+            if (Time.timeScale <= 0f
+                || string.IsNullOrEmpty(scene)
+                || scene.IndexOf("Menu", System.StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return null;
+            }
+
             Transform view = camera.cam.transform;
+            // Unity is left-handed and Minecraft right-handed: the wire uses
+            // Minecraft's convention, so x is mirrored, as upstream's Coords
+            // does. Yaw and pitch already agree (both clockwise-positive).
             Vector3 eye = view.position / UnitsPerBlock;
+            eye.x = -eye.x;
             Vector3 euler = view.rotation.eulerAngles;
             float yaw = Wrap180(euler.y);
             float pitch = Mathf.Clamp(Wrap180(euler.x), -90f, 90f);
             float roll = Wrap180(euler.z);
             Vector3 feet = new Vector3(
-                player.transform.position.x,
+                -player.transform.position.x,
                 player.playerCollider != null
                     ? player.playerCollider.bounds.min.y
                     : player.transform.position.y,
                 player.transform.position.z) / UnitsPerBlock;
             Vector3 velocity = player.rb.velocity / UnitsPerBlock;
+            velocity.x = -velocity.x;
             bool grounded = player.gc != null && player.gc.onGround;
 
             return new UKMC.Protocol.State

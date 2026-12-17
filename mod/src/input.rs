@@ -262,8 +262,9 @@ impl Input {
         if state.active {
             publish(link, &mut state);
         }
-        // The turn still reaches ULTRAKILL, and the camera keeps turning in the
-        // world until it follows V1 (#26).
+        // The look reaches ULTRAKILL, and the vanilla turn stays too: V1's own
+        // view does not turn from our look deltas yet, so Minecraft's camera
+        // is the only working one. The puppet follows V1's position only.
         Flow::Continue
     }
 

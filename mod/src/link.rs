@@ -70,6 +70,8 @@ pub struct Snapshot {
     pub protocol: Option<u16>,
     pub world_id: u32,
     pub state: Option<State>,
+    /// When `state` last arrived, so a stopped stream can go stale.
+    pub state_at: Option<std::time::Instant>,
     pub hud: Option<Hud>,
     pub requested_mode: WorldMode,
     pub acked_mode: WorldMode,
@@ -86,6 +88,7 @@ impl Default for Snapshot {
             protocol: None,
             world_id: 0,
             state: None,
+            state_at: None,
             hud: None,
             requested_mode: WorldMode::Steve,
             acked_mode: WorldMode::Steve,
@@ -183,6 +186,7 @@ impl Shared {
         inner.protocol = None;
         inner.switch_pending = None;
         inner.state = None;
+        inner.state_at = None;
         inner.hud = None;
         inner.status = LinkStatus::Listening { port: 0 };
     }
@@ -200,6 +204,7 @@ impl Shared {
             return;
         }
         inner.state = Some(state);
+        inner.state_at = Some(std::time::Instant::now());
     }
 
     fn accept_hud(&self, hud: Hud) {
