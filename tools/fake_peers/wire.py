@@ -433,6 +433,11 @@ class Fields:
             raise bad(f"{self.where}.{name} is {number}, outside {low}..{high}")
         return number
 
+    def optional_number(self, name: str, low: float, high: float) -> float | None:
+        if name not in self.obj:
+            return None
+        return self.number(name, low, high)
+
     def boolean(self, name: str) -> bool:
         value = self._get(name)
         if not isinstance(value, bool):
@@ -944,6 +949,8 @@ def hud_message(seq: int, visible: bool) -> dict[str, Any]:
         "visible": visible,
         "health": 100.0,
         "max_health": 100.0,
+        "stamina": 0.75,
+        "hard_damage": 20.0,
         "style": {"rank": "D", "meter": 0.5, "score": 42},
         "weapon": {
             "slot": 1,
@@ -966,6 +973,8 @@ def validate_hud(obj: dict[str, Any]) -> dict[str, Any]:
     visible = f.boolean("visible")
     f.number("health", 0, 1000000)
     f.number("max_health", 0.001, 1000000)
+    f.optional_number("stamina", 0, 1)
+    f.optional_number("hard_damage", 0, 1000000)
     style = Fields(f.object("style"), "hud.style")
     style.string("rank", max_len=4)
     style.number("meter", 0, 1)

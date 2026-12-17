@@ -31,6 +31,7 @@ The project is in its early phase. The shared protocol types exist under `protoc
 | Architecture and decisions log | `docs/design.md` |
 | Wire protocol contract | `docs/protocol.md` |
 | Shared protocol types and fixtures | `protocol/` (`README.md`, `fixtures/`, `rust/`, `csharp/`) |
+| Native Horizon mod | `mod/` (`ukmc_horizon`: link, V1 picture, HUD, input and switch) |
 | ULTRAKILL BepInEx plugin | `plugin/` (`UKMC.Plugin` host, `UKMC.Plugin.Core` settings and link logic) |
 | Fake peer link and frame tests | `tools/fake_peers/` (`README.md`, `wire.py`, `runtime.py`, `fake_horizon.py`, `fake_ultrakill.py`, `link_tests.py`, `run_link_tests.py`, `fixture_check.py`) |
 | Horizon platform notes | `docs/horizon.md` |
@@ -80,6 +81,13 @@ Plugin changes run the core tests and build the BepInEx host against the local i
 ```sh
 dotnet run --project plugin/UKMC.Plugin.Core.Tests
 ULTRAKILL_DIR=/path/to/ULTRAKILL UKMC_PROFILE_DIR=/path/to/profile/Default dotnet build plugin/UKMC.Plugin -c Release
+```
+
+Mod changes run the crate checks and package the `.hmod`:
+
+```sh
+cd mod && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+cd mod && cargo horizon-mod build && cargo horizon-mod check target/horizon-mod/ukmc_horizon.hmod
 ```
 
 The native runtime probe builds against the pinned Horizon SDK; its check and run are recorded in [docs/testing.md](docs/testing.md#test-levels) and [docs/horizon.md](docs/horizon.md#processes-and-sockets).

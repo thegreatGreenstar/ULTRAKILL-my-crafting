@@ -1223,6 +1223,12 @@ namespace UKMC.Protocol
 
         public float MaxHealth { get; set; }
 
+        /// <summary>Stamina fraction, absent when the plugin cannot report it.</summary>
+        public float? Stamina { get; set; }
+
+        /// <summary>Health points locked by hard damage, absent when unknown.</summary>
+        public float? HardDamage { get; set; }
+
         public HudStyle Style { get; set; }
 
         public HudWeapon Weapon { get; set; }
@@ -1251,6 +1257,8 @@ namespace UKMC.Protocol
             message.Visible = JsonRead.BoolField(obj, "hud.visible", "visible");
             message.Health = JsonRead.F32Field(obj, "hud.health", "health");
             message.MaxHealth = JsonRead.F32Field(obj, "hud.max_health", "max_health");
+            message.Stamina = JsonRead.OptionalF32Field(obj, "hud.stamina", "stamina");
+            message.HardDamage = JsonRead.OptionalF32Field(obj, "hud.hard_damage", "hard_damage");
             message.Style = HudStyle.FromJson(
                 JsonRead.ObjectField(obj, "hud.style", "style", true));
             message.Weapon = HudWeapon.FromJson(
@@ -1271,6 +1279,14 @@ namespace UKMC.Protocol
             obj.Add("visible", new JsonBool(Visible));
             obj.Add("health", JsonNumber.From(Health));
             obj.Add("max_health", JsonNumber.From(MaxHealth));
+            if (Stamina.HasValue)
+            {
+                obj.Add("stamina", JsonNumber.From(Stamina.Value));
+            }
+            if (HardDamage.HasValue)
+            {
+                obj.Add("hard_damage", JsonNumber.From(HardDamage.Value));
+            }
             obj.Add("style", Style.ToJson());
             obj.Add("weapon", Weapon.ToJson());
             obj.Add("arm", new JsonString(Arm));
@@ -1284,6 +1300,14 @@ namespace UKMC.Protocol
             Check.Seq("hud.seq", Seq);
             Check.F32("hud.health", Health, 0f, 1000000f);
             Check.F32("hud.max_health", MaxHealth, 0.001f, 1000000f);
+            if (Stamina.HasValue)
+            {
+                Check.F32("hud.stamina", Stamina.Value, 0f, 1f);
+            }
+            if (HardDamage.HasValue)
+            {
+                Check.F32("hud.hard_damage", HardDamage.Value, 0f, 1000000f);
+            }
             Style.Validate();
             Weapon.Validate();
             Check.String("hud.arm", Arm, 0, 16);

@@ -4,6 +4,7 @@ target/
 *.hmod
 .horizon/
 Cargo.lock
+!mod/Cargo.lock
 bin/
 obj/
 

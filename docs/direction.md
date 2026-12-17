@@ -27,7 +27,7 @@ Play Minecraft 26.3 on Horizon as V1 from ULTRAKILL with the real game's movemen
 | Documentation and skill checks | Yes, `tools/ci/check_docs.py`, `tests/` | More checks as code lands |
 | Agent skills | Yes, `.opencode/skills/` | New skills for build, protocol and review |
 | Debug probes | Yes, `probes/native-runtime/`, `probes/native-link/` and `probes/ultrakill-plugin/` | Opt-in extras inside the main project, never shipped. Each probe builds alone so one broken feature does not hide the rest. |
-| Native Horizon mod crate | A runtime probe in `probes/native-runtime/` and a link probe in `probes/native-link/` | Minimal mod that builds and loads, then overlay and HUD, then the full V1 link |
+| Native Horizon mod crate | Yes, `mod/`: the link, V1 picture, HUD, input, settings and switch, loaded in the local Horizon 7ec3f5b | Full V1 gameplay parity and the ULTRAKILL plugin under Proton |
 | ULTRAKILL BepInEx plugin | A link probe in `probes/ultrakill-plugin/link/`, not the shipped plugin | Companion half that serves input and state and returns the picture |
 | Protocol | Contract in [docs/protocol.md](protocol.md), Rust and C# types with shared fixtures in `protocol/`, fake peers in `tools/fake_peers/`, and the subset exercised by the link probes | Production link implementation and frame transport in the mod and plugin |
 | Linux support | No | First priority: native Horizon plus Proton ULTRAKILL |
@@ -78,7 +78,7 @@ Separately, the picture upload route into Horizon:
 * (b) Capture higher and downscale before upload.
 * (c) Tile the picture within the 4 MiB per-mod budget.
 
-Record each chosen answer in this file and in the commit that implements it. The full constraints are in [docs/design.md](design.md#picture-path-on-horizon).
+Chosen on 2026-12-16: **(a)**, 1024x576 in one RGBA texture upscaled by `sprite`. It fits the 4 MiB budget and the 1024-pixel side limit, and the texture probe measured a 1024x576 update at 50 to 60 microseconds. The reasoning is in [docs/design.md](design.md#picture-path-on-horizon).
 
 For the maintainer: the licence of the companion ULTRAKILL plugin. UKPassthrough is MIT, so our plugin and mod can both be MIT unless a dependency forces otherwise. Horizon's `horizon-mod-api` is LGPL-3.0-or-later and is linked, not copied.
 

@@ -237,6 +237,7 @@ HUD = {
     "parry": {"warning": False, "window_ms": 0},
     "notice": {"text": "", "ttl_ms": 0},
 }
+HUD_VITALS = {**HUD, "stamina": 0.75, "hard_damage": 20.0}
 WORLD = {
     "t": "world",
     "id": 3,
@@ -304,6 +305,7 @@ def json_cases():
     valid("focus", FOCUS)
     valid("state", STATE)
     valid("hud", HUD)
+    valid("hud/vitals", HUD_VITALS)
     valid("world", WORLD)
     valid("world_close", WORLD_CLOSE)
     valid("player", PLAYER)
@@ -403,6 +405,8 @@ def json_cases():
     invalid("hud/weapon-slot", at(copy.deepcopy(HUD), "weapon.slot", 0), "bad_message")
     invalid("hud/ammo", at(copy.deepcopy(HUD), "weapon.ammo", -2), "bad_message")
     invalid("hud/rank", at(copy.deepcopy(HUD), "style.rank", "AAAAA"), "message_too_large")
+    invalid("hud/stamina-range", at(copy.deepcopy(HUD_VITALS), "stamina", 1.5), "bad_message")
+    invalid("hud/hard-damage-range", at(copy.deepcopy(HUD_VITALS), "hard_damage", -1.0), "bad_message")
     invalid("world/max-y", at(copy.deepcopy(WORLD), "max_y", -65), "bad_message")
     invalid("world/dimension", at(copy.deepcopy(WORLD), "dimension", ""), "bad_message")
     invalid("world_close/id-zero", at(copy.deepcopy(WORLD_CLOSE), "id", 0), "bad_message")

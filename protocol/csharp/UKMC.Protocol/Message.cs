@@ -296,6 +296,21 @@ namespace UKMC.Protocol
             return (float)number.DoubleValue;
         }
 
+        internal static float? OptionalF32Field(JsonObject obj, string path, string name)
+        {
+            JsonValue value;
+            if (!obj.TryGet(name, out value))
+            {
+                return null;
+            }
+            var number = value as JsonNumber;
+            if (number == null)
+            {
+                throw ProtocolException.BadMessage(path + ": expected a number");
+            }
+            return (float)number.DoubleValue;
+        }
+
         internal static float[] F32Array(JsonObject obj, string path, string name, int length)
         {
             JsonValue value = Required(obj, path, name);

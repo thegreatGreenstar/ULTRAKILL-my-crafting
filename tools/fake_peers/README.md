@@ -51,7 +51,7 @@ code 0 with `"status": "PASS"` means the scripted session completed.
 | `record_faults` | Malformed record magic, flags, reserved field, kind, oversize length and bad JSON each get the documented error code. |
 | `handshake_faults` | Wrong hello side, inverted version range, wrong ready session, missing mapping, mapping on TCP and a frame record on a shared-memory session each get the documented error code. |
 | `rendezvous_security` | A symlinked runtime directory, a 0755 directory and a second process on the session lock are all refused. |
-| `fixture_agreement` | The wire helpers agree with the shared fixtures: 103 low-level cases (records, segment headers and prefixes, mailbox words, slots, versions, rendezvous, sections) and all 105 JSON message cases, with every invalid case rejected by the documented code. |
+| `fixture_agreement` | The wire helpers agree with the shared fixtures: 103 low-level cases (records, segment headers and prefixes, mailbox words, slots, versions, rendezvous, sections) and all 108 JSON message cases, with every invalid case rejected by the documented code. |
 
 The scenario driver also checks that the session token never appears in either
 peer's stdout or stderr.
