@@ -258,6 +258,8 @@ impl Shared {
 /// What the game thread hands to the worker.
 struct Outgoing {
     queue: VecDeque<Message>,
+    /// Binary block section payloads, sent as kind 2 records.
+    sections: VecDeque<Vec<u8>>,
     focus: Option<Focus>,
     switch: Option<(bool, ukmc_protocol::message::SwitchReason)>,
     /// The latest world or world_close, resent to every new connection.
@@ -275,6 +277,7 @@ impl Outbox {
         Self {
             outgoing: Mutex::new(Outgoing {
                 queue: VecDeque::new(),
+                sections: VecDeque::new(),
                 focus: None,
                 switch: None,
                 world: None,
@@ -292,6 +295,11 @@ impl Outbox {
             }
             other => outgoing.queue.push_back(other),
         }
+    }
+
+    /// Queue one binary block section payload for the plugin.
+    pub fn send_section(&self, payload: Vec<u8>) {
+        self.outgoing.lock().unwrap().sections.push_back(payload);
     }
 
     /// The world a freshly connected plugin should hear about at once.
@@ -321,6 +329,10 @@ impl Outbox {
 
     fn pop(&self) -> Option<Message> {
         self.outgoing.lock().unwrap().queue.pop_front()
+    }
+
+    fn pop_section(&self) -> Option<Vec<u8>> {
+        self.outgoing.lock().unwrap().sections.pop_front()
     }
 
     fn take_focus(&self) -> Option<Focus> {
@@ -744,6 +756,11 @@ impl Session {
                     return;
                 }
             }
+            while let Some(payload) = outbox.pop_section() {
+                if send_record(stream, RecordKind::Section, &payload, context).is_err() {
+                    return;
+                }
+            }
 
             match reader.next(stream, context) {
                 Ok(NextRecord::Record(kind, payload)) => {
@@ -1007,7 +1024,16 @@ fn send_message(
     context: RecordContext,
 ) -> Result<(), Failure> {
     let payload = encode_message(message).map_err(Failure::from)?;
-    let record = encode_record(RecordKind::Json, &payload, context).map_err(Failure::from)?;
+    send_record(stream, RecordKind::Json, &payload, context)
+}
+
+fn send_record(
+    stream: &mut TcpStream,
+    kind: RecordKind,
+    payload: &[u8],
+    context: RecordContext,
+) -> Result<(), Failure> {
+    let record = encode_record(kind, payload, context).map_err(Failure::from)?;
     stream.write_all(&record).map_err(Failure::from)
 }
 
