@@ -116,6 +116,8 @@ Horizon input facts, checked in the generated API and a headless probe on 2026-1
 
 So full capture of every key while playing in-world is not available through cancellable hooks alone. Keys bound to gameplay mappings, mouse buttons, look and movement are controllable. An open mod screen gives full pointer and key control but uses the screen path. The plugin's foreground check and virtual input devices also matter here.
 
+The mod pins the installed Horizon build 7ec3f5b so the `.hmod` loads in the local launcher. That build has no `mouse_grab_pre`, `mouse_grabbed` or `mapping_physical_down`, which the research build dd042ad added. Pointer grab therefore uses `mod_screen_grab_pointer` and `set_mouse_grabbed`, mouse buttons are cancelled in `mouse_button_pre`, and held keys are tracked from `input_key` plus the current bindings from `all_keybinds`. The hooks from dd042ad are used once the installed build has them.
+
 Escape and inventory stay reachable:
 
 * Escape is not a mapping, so no in-world hook cancels it and the pause menu always opens. On a mod screen the screen key hook can cancel it, but the mod must not: the design leaves Escape to Horizon, and a screen that wants another close key handles it without swallowing Escape.
@@ -214,6 +216,7 @@ On the plugin side, BepInEx's plugin object is destroyed on a scene load while t
 | 2026-12-16 | Where a behaviour matches upstream, match it at least and aim to beat it. Parity is judged against the whole ultrakill-minecraft project, both its ULTRAKILL plugin and its Minecraft mod, not the plugin alone | Upstream is the main thing this project derives from. Behaviour that deliberately differs stays free to differ, so this is not a rule for 1:1 parity |
 | 2026-12-16 | The picture size route is (a): render at 1024x576, upload one RGBA dynamic texture and upscale with `sprite` | 2.36 MB fits the 4 MiB budget and the 1024 side, a 1024x576 update measured 50 to 60 microseconds in the texture probe, and downscaling or tiling adds work or loses resolution without a measured benefit (docs/horizon.md) |
 | 2026-12-16 | The plugin makes no Win32 window call: focus comes from the mod's `focus` message, `Input.FocusSource=always` is the fallback, and `Window.cs` stacking is not ported | Under Proton `GetForegroundWindow` kept returning the game window while another desktop window was active, so upstream's foreground check cannot own input on Linux. Win32 stacking only orders Wine's windows and cannot place the game behind a native Wayland Horizon window, which draws the picture anyway. The probe evidence is in [linux.md](linux.md#input-and-focus) |
+| 2026-12-16 | The mod pins Horizon 7ec3f5b, the installed build, not the newer research commit dd042ad | Issue 13 requires the `.hmod` to load in the local launcher, and the installed client is 7ec3f5b. The build is older and has no `mouse_grab_pre`, `mouse_grabbed` or `mapping_physical_down`, so input uses `input_key`, `all_keybinds`, `mouse_button_pre` and `mod_screen_grab_pointer` until the installed build moves |
 
 ## Open questions
 

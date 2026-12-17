@@ -29,7 +29,13 @@ pub struct Picture {
 impl Picture {
     /// Upload a new frame and keep the picture screen in step with the mode.
     /// Called from `client_tick_post`, the only hook with `&mut ClientHost`.
-    pub fn tick(&self, host: &mut dyn ClientHost, mode: WorldMode, frame: Option<Frame>) {
+    pub fn tick(
+        &self,
+        host: &mut dyn ClientHost,
+        mode: WorldMode,
+        frame: Option<Frame>,
+        open_allowed: bool,
+    ) {
         if !host.playing() {
             if host.mod_screen() == Some(MOD_ID) {
                 host.mod_screen_close(MOD_ID);
@@ -37,7 +43,8 @@ impl Picture {
             return;
         }
         if mode == WorldMode::V1 {
-            if host.mod_screen() != Some(MOD_ID) && host.current_screen().is_none() {
+            if open_allowed && host.mod_screen() != Some(MOD_ID) && host.current_screen().is_none()
+            {
                 let opened = host.mod_screen_open(MOD_ID);
                 if opened {
                     let grabbed = host.mod_screen_grab_pointer(MOD_ID, true);

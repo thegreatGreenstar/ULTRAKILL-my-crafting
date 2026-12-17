@@ -208,6 +208,10 @@ impl Shared {
         inner.hud = Some(hud);
     }
 
+    pub(crate) fn set_requested_mode(&self, mode: WorldMode) {
+        self.inner.lock().unwrap().requested_mode = mode;
+    }
+
     fn accept_switch_ack(&self, ack: SwitchAck) {
         let mut inner = self.inner.lock().unwrap();
         if inner.switch_pending != Some(ack.seq) {
@@ -267,6 +271,10 @@ impl Outbox {
 
     pub fn set_focus(&self, focus: Focus) {
         self.outgoing.lock().unwrap().focus = Some(focus);
+    }
+
+    pub fn request_switch(&self, v1: bool, reason: ukmc_protocol::message::SwitchReason) {
+        self.outgoing.lock().unwrap().switch = Some((v1, reason));
     }
 
     fn pop(&self) -> Option<Message> {

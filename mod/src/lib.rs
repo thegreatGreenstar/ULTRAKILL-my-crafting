@@ -8,19 +8,25 @@
 
 mod frame;
 mod hud;
+mod input;
 mod link;
 mod picture;
+mod settings;
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use hud::Overlay;
+use input::Input;
 use link::{Link, LinkConfig, LinkStatus, TARGET};
 use mod_api::{
     ClientHost, ClientSetupEvent, ClientStoppingEvent, ClientTickPostEvent, Flow,
-    GuiRenderPostEvent, Hooks, RenderFrameEvent, ScreenRenderPostEvent, Text,
+    GuiRenderPostEvent, Hooks, InputKeyEvent, KeyMappingPreEvent, MouseButtonPreEvent,
+    MouseScrollingEvent, MovementInputEvent, PlayerTurnEvent, RenderFrameEvent,
+    ScreenKeyPressedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent, Text,
 };
 use picture::Picture;
-use ukmc_protocol::message::{Focus, Message, World, WorldClose};
+use settings::Settings;
+use ukmc_protocol::message::{Focus, Message, SwitchReason, World, WorldClose, WorldMode};
 
 /// The mod id: the owner of the key mappings, textures and mod screen.
 pub const MOD_ID: &str = "ukmc_horizon";
@@ -30,7 +36,10 @@ struct Mod {
     link: Link,
     picture: Picture,
     hud: Overlay,
+    input: Input,
+    settings: Arc<Settings>,
     last_status: Mutex<Option<LinkStatus>>,
+    last_mode: Mutex<Option<bool>>,
     world: Mutex<WorldSync>,
 }
 
@@ -57,15 +66,67 @@ impl Hooks for Mod {
 
     fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
         self.sync_world(host);
+        self.sync_mode();
         self.link.outbox().set_focus(Focus {
             focused: host.window_focused(),
             playing: host.playing(),
         });
         self.report_status(host);
+        self.input.tick(host, &self.link, &self.settings);
         let shared = self.link.shared();
         let frame = shared.take_frame();
-        let mode = shared.snapshot().requested_mode;
-        self.picture.tick(host, mode, frame);
+        self.picture.tick(
+            host,
+            mode(&self.settings),
+            frame,
+            !self.input.pending_inventory(),
+        );
+    }
+
+    fn input_key(&self, _host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
+        self.input.input_key(event, &self.settings);
+    }
+
+    fn key_mapping_pre(
+        &self,
+        _host: &mut dyn ClientHost,
+        event: &mut KeyMappingPreEvent<'_>,
+    ) -> Flow {
+        self.input.key_mapping_pre(event, &self.settings)
+    }
+
+    fn mouse_button_pre(&self, host: &mut dyn ClientHost, event: &mut MouseButtonPreEvent) -> Flow {
+        self.input.mouse_button_pre(host, event, &self.settings)
+    }
+
+    fn mouse_scrolling(&self, _host: &mut dyn ClientHost, event: &mut MouseScrollingEvent) -> Flow {
+        self.input.mouse_scrolling(event, &self.settings)
+    }
+
+    fn player_turn(&self, _host: &dyn ClientHost, event: &mut PlayerTurnEvent) -> Flow {
+        self.input.player_turn(event, &self.settings)
+    }
+
+    fn movement_input(&self, _host: &dyn ClientHost, event: &mut MovementInputEvent) {
+        self.input.movement_input(event, &self.settings);
+    }
+
+    fn screen_key_pressed_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenKeyPressedPreEvent<'_>,
+    ) -> Flow {
+        self.input
+            .screen_key_pressed_pre(host, event, &self.settings)
+    }
+
+    fn screen_mouse_scrolled_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseScrolledPreEvent<'_>,
+    ) -> Flow {
+        self.input
+            .screen_mouse_scrolled_pre(host, event, &self.settings)
     }
 
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
@@ -74,8 +135,8 @@ impl Hooks for Mod {
 
     fn gui_render_post(&self, host: &dyn ClientHost, event: &mut GuiRenderPostEvent<'_>) {
         let shared = self.link.shared();
-        let mode = shared.snapshot().requested_mode;
-        self.hud.draw(host, event.batch, &shared, mode);
+        self.hud
+            .draw(host, event.batch, &shared, mode(&self.settings));
     }
 
     fn render_frame(&self, host: &dyn ClientHost, _: &mut RenderFrameEvent) -> Flow {
@@ -84,6 +145,25 @@ impl Hooks for Mod {
 }
 
 impl Mod {
+    fn sync_mode(&self) {
+        let v1 = self.settings.v1();
+        let mut last = self.last_mode.lock().unwrap();
+        match *last {
+            None => *last = Some(v1),
+            Some(previous) if previous != v1 => {
+                *last = Some(v1);
+                self.link.shared().set_requested_mode(if v1 {
+                    WorldMode::V1
+                } else {
+                    WorldMode::Steve
+                });
+                self.link.outbox().request_switch(v1, SwitchReason::Toggle);
+                log::info!(target: TARGET, "V1 mode {} by toggle", if v1 { "on" } else { "off" });
+            }
+            _ => {}
+        }
+    }
+
     fn sync_world(&self, host: &mut dyn ClientHost) {
         let playing = host.playing();
         let dimension = playing.then(|| host.dimension().to_string());
@@ -125,9 +205,18 @@ impl Mod {
             LinkStatus::Connected {
                 protocol,
                 transport,
-            } => Some(format!(
-                "ULTRAKILL link ready: protocol {protocol}, {transport:?} frames"
-            )),
+            } => {
+                if self.settings.v1() {
+                    let shared = self.link.shared();
+                    shared.set_requested_mode(WorldMode::V1);
+                    self.link
+                        .outbox()
+                        .request_switch(true, SwitchReason::LinkReady);
+                }
+                Some(format!(
+                    "ULTRAKILL link ready: protocol {protocol}, {transport:?} frames"
+                ))
+            }
             LinkStatus::Failed { detail } => Some(format!("ULTRAKILL link failed: {detail}")),
             LinkStatus::Stopped => None,
             _ => None,
@@ -138,5 +227,13 @@ impl Mod {
             log::info!(target: TARGET, "{line}");
             let _ = host.chat_line(Text::literal(line));
         }
+    }
+}
+
+fn mode(settings: &Settings) -> WorldMode {
+    if settings.v1() {
+        WorldMode::V1
+    } else {
+        WorldMode::Steve
     }
 }
