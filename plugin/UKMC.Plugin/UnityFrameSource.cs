@@ -3,8 +3,8 @@
 
 using System;
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
 using UKMC.Protocol;
+using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -18,7 +18,11 @@ namespace UKMC.Plugin.BepInEx
     /// that renders only that layer with a depth clear. A private camera copies
     /// that camera and renders the same layer into our texture, so the world
     /// never reaches the picture. The readback is throttled: a 1024x576 RGBA
-    /// frame is 2.36 MB and the overlay only needs a steady stream.
+    /// frame is 2.36 MB and the overlay only needs a steady stream. It is also
+    /// asynchronous: the GPU copy is requested after the render and the pixels
+    /// arrive in a callback, so the main thread never waits for the GPU. Only
+    /// one request is in flight at a time, because the texture must not change
+    /// while it is being read.
     /// </summary>
     internal sealed class UnityFrameSource : MonoBehaviour
     {
@@ -29,8 +33,12 @@ namespace UKMC.Plugin.BepInEx
         private Camera viewSource;
         private Camera viewCamera;
         private RenderTexture capture;
-        private Texture2D readback;
+        private bool pending;
+        private byte[] pixels;
         private float nextCapture;
+        private int frames;
+        private float rateStart;
+        private bool rateLogged;
         private bool started;
         private bool failed;
         private bool loggedScene;
@@ -139,6 +147,11 @@ namespace UKMC.Plugin.BepInEx
 
         private void Capture(FrameLimits limits)
         {
+            if (this.pending)
+            {
+                return;
+            }
+
             Camera source = this.viewSource != null ? this.viewSource : FindViewCamera();
             if (source == null)
             {
@@ -157,44 +170,70 @@ namespace UKMC.Plugin.BepInEx
                 {
                     throw new InvalidOperationException("capture texture could not be created");
                 }
-
-                this.readback = new Texture2D(width, height, TextureFormat.RGBA32, false, false);
             }
 
             this.EnsureViewCamera(source);
             this.viewCamera.Render();
+            this.pending = true;
+            AsyncGPUReadback.Request(
+                this.capture,
+                0,
+                TextureFormat.RGBA32,
+                request => this.OnReadback(request, width, height));
+        }
 
-            RenderTexture previous = RenderTexture.active;
-            try
+        /// <summary>Submit the pixels once the GPU copy has finished.</summary>
+        private void OnReadback(AsyncGPUReadbackRequest request, int width, int height)
+        {
+            this.pending = false;
+            if (request.hasError)
             {
-                RenderTexture.active = this.capture;
-                this.readback.ReadPixels(new Rect(0, 0, width, height), 0, 0, false);
-                this.readback.Apply(false);
-            }
-            finally
-            {
-                RenderTexture.active = previous;
+                if (!this.failed)
+                {
+                    this.failed = true;
+                    UkmcPlugin.Log.LogWarning("frame readback failed on the GPU");
+                }
+
+                return;
             }
 
-            // GetPixels32 returns rows bottom-up, which is BottomLeft on the wire.
-            Color32[] colors = this.readback.GetPixels32();
-            if (colors == null || colors.Length == 0)
+            NativeArray<Color32> colors = request.GetData<Color32>();
+            if (colors.Length == 0)
             {
-                throw new InvalidOperationException("readback returned no pixels");
+                return;
             }
 
-            byte[] pixels = new byte[colors.Length * 4];
+            // The readback rows already match the BottomLeft wire order on this
+            // setup (a flip made the picture upside down in game), so the bytes
+            // are copied as they are. SubmitFrame serializes the plane before
+            // returning, so one buffer is reused instead of 2.36 MB per frame.
+            if (this.pixels == null || this.pixels.Length != colors.Length * 4)
+            {
+                this.pixels = new byte[colors.Length * 4];
+            }
+
+            byte[] pixels = this.pixels;
+            using (NativeArray<byte> bytes = colors.Reinterpret<byte>(4))
+            {
+                bytes.CopyTo(pixels);
+            }
+
+            if (this.frames == 0)
+            {
+                this.rateStart = Time.unscaledTime;
+            }
+
+            this.frames++;
+            float elapsed = Time.unscaledTime - this.rateStart;
+            if (!this.rateLogged && elapsed >= 5f)
+            {
+                this.rateLogged = true;
+                UkmcPlugin.Log.LogInfo(
+                    "viewmodel capture " + (this.frames / elapsed).ToString("0.0")
+                    + " fps over " + elapsed.ToString("0.0") + " s");
+            }
+
             int opaque = 0;
-            GCHandle handle = GCHandle.Alloc(colors, GCHandleType.Pinned);
-            try
-            {
-                Marshal.Copy(handle.AddrOfPinnedObject(), pixels, 0, pixels.Length);
-            }
-            finally
-            {
-                handle.Free();
-            }
-
             for (int i = 3; i < pixels.Length; i += 4 * 256)
             {
                 if (pixels[i] != 0)
@@ -208,8 +247,6 @@ namespace UKMC.Plugin.BepInEx
                 this.started = true;
                 UkmcPlugin.Log.LogInfo(
                     "viewmodel capture started " + width + "x" + height
-                    + " source=" + source.name
-                    + " mask=" + source.cullingMask
                     + " sampledAlpha=" + opaque);
             }
 
@@ -325,11 +362,6 @@ namespace UKMC.Plugin.BepInEx
                 this.capture = null;
             }
 
-            if (this.readback != null)
-            {
-                UnityEngine.Object.Destroy(this.readback);
-                this.readback = null;
-            }
         }
     }
 }
