@@ -88,6 +88,12 @@ impl Streamer {
 
     /// Send the player snapshot. Runs in `client_tick_post`.
     pub fn client_tick(&self, host: &mut dyn ClientHost, link: &Link) {
+        if !matches!(link.shared().status(), LinkStatus::Connected { .. }) {
+            // Nothing is queued while the link is down, and the first
+            // snapshot after a reconnect is sent fresh rather than cached.
+            self.inner.lock().unwrap().last_player = None;
+            return;
+        }
         let Some(player) = host.local_player() else {
             return;
         };
@@ -95,6 +101,8 @@ impl Streamer {
         let (Some(pos), Some(rot)) = (entity.position(host), entity.rotation(host)) else {
             return;
         };
+        // Minecraft's yaw is unbounded and the wire wants -180..=180.
+        let rot = [wrap_degrees(rot[0]), rot[1].clamp(-90.0, 90.0)];
         // Vanilla's 0..11 sky darken, normalized to the wire's 0..1.
         let sky_light = host
             .level(host.dimension())
@@ -299,6 +307,11 @@ impl Streamer {
     }
 }
 
+/// Wrap degrees into -180..=180.
+fn wrap_degrees(degrees: f32) -> f32 {
+    (degrees + 180.0).rem_euclid(360.0) - 180.0
+}
+
 /// Whether a section is inside the streaming radius, plus `slack`.
 fn in_radius(key: [i32; 3], focus: [i32; 3], slack: i32) -> bool {
     (key[0] - focus[0]).abs() <= RADIUS + slack
@@ -455,6 +468,14 @@ fn payload_hash(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yaw_wraps_into_range() {
+        assert!((wrap_degrees(-196.79825) - 163.20175).abs() < 1e-3);
+        assert!(wrap_degrees(540.0) <= 180.0 && wrap_degrees(540.0) >= -180.0);
+        assert!(wrap_degrees(-540.0) <= 180.0 && wrap_degrees(-540.0) >= -180.0);
+        assert_eq!(wrap_degrees(90.0), 90.0);
+    }
 
     #[test]
     fn radius_is_a_box_around_the_focus() {

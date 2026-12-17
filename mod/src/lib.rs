@@ -21,11 +21,12 @@ use hud::Overlay;
 use input::Input;
 use link::{Link, LinkConfig, LinkStatus, TARGET};
 use mod_api::{
-    BlockChangedEvent, ClientHost, ClientSetupEvent, ClientStoppingEvent, ClientTickPostEvent,
-    Flow, GuiRenderPostEvent, Hooks, InputKeyEvent, KeyAction, KeyMappingPreEvent, KeyRegistration,
-    LevelHost, MouseButtonPreEvent, MouseScrollingEvent, MovementInputEvent, PlayerTurnEvent,
-    Registrar, RegistrationContext, RenderHandEvent, ScreenKeyPressedPreEvent,
-    ScreenMouseScrolledPreEvent, ScreenRenderPostEvent, ServerHost, ServerTickEvent, Text,
+    BlockChangedEvent, CameraPoseEvent, ClientHost, ClientSetupEvent, ClientStoppingEvent,
+    ClientTickPostEvent, ComputeFovEvent, Flow, GuiRenderPostEvent, Hooks, InputKeyEvent,
+    KeyAction, KeyMappingPreEvent, KeyRegistration, LevelHost, MouseButtonPreEvent,
+    MouseScrollingEvent, MovementInputEvent, PlayerTurnEvent, Registrar, RegistrationContext,
+    RenderHandEvent, ScreenKeyPressedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
+    ServerHost, ServerTickEvent, Text,
 };
 use picture::Picture;
 use puppet::Puppet;
@@ -175,6 +176,16 @@ impl Hooks for Mod {
 
     fn player_turn(&self, _host: &dyn ClientHost, event: &mut PlayerTurnEvent) -> Flow {
         self.input.player_turn(event, &self.settings, &self.link)
+    }
+
+    /// V1 owns the view, so the Minecraft camera is placed from its pose.
+    fn camera_pose(&self, _host: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
+        self.puppet.camera_pose(event, &self.link, &self.settings);
+    }
+
+    /// The view's field of view is V1's too.
+    fn compute_fov(&self, _host: &dyn ClientHost, event: &mut ComputeFovEvent) {
+        self.puppet.compute_fov(event, &self.link, &self.settings);
     }
 
     fn movement_input(&self, _host: &dyn ClientHost, event: &mut MovementInputEvent) {

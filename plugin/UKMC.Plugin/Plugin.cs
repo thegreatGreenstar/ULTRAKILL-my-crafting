@@ -52,6 +52,7 @@ namespace UKMC.Plugin.BepInEx
 
         private ConfigEntry<string> transport;
         private ConfigEntry<string> focusSource;
+        private ConfigEntry<bool> cameraFromMinecraft;
         private ConfigEntry<int> handshakeTimeoutMs;
         private ConfigEntry<int> reconnectDelayMs;
         private ConfigEntry<string> rendezvousDirectory;
@@ -82,9 +83,10 @@ namespace UKMC.Plugin.BepInEx
 
             Harmony = new Harmony(PluginIdentity.Id);
             MethodInfo target = AccessTools.Method(typeof(NewMovement), "Update");
-            if (target == null)
+            MethodInfo cameraTarget = AccessTools.Method(typeof(CameraController), "LateUpdate");
+            if (target == null || cameraTarget == null)
             {
-                Logger.LogError("Harmony target not found: NewMovement.Update");
+                Logger.LogError("Harmony target not found: NewMovement.Update or CameraController.LateUpdate");
                 return;
             }
 
@@ -93,6 +95,11 @@ namespace UKMC.Plugin.BepInEx
                 postfix: new HarmonyMethod(
                     typeof(NewMovementUpdatePatch),
                     nameof(NewMovementUpdatePatch.Postfix)));
+            Harmony.Patch(
+                cameraTarget,
+                postfix: new HarmonyMethod(
+                    typeof(CameraLateUpdatePatch),
+                    nameof(CameraLateUpdatePatch.Postfix)));
 
             if (!linkStarted)
             {
@@ -150,6 +157,20 @@ namespace UKMC.Plugin.BepInEx
             }
         }
 
+        /// <summary>
+        /// Apply the Minecraft-owned camera after the game placed it.
+        /// Runs from the CameraController.LateUpdate postfix.
+        /// </summary>
+        internal static void FollowCamera()
+        {
+            if (blockWorld == null || Instance == null || Instance.cameraFromMinecraft == null)
+            {
+                return;
+            }
+
+            blockWorld.FollowMinecraftCamera(Instance.cameraFromMinecraft.Value);
+        }
+
         /// <summary>Record the first call of the startup Harmony probe, once.</summary>
         internal static void NoteHarmonyProbeFired()
         {
@@ -178,6 +199,11 @@ namespace UKMC.Plugin.BepInEx
                 new ConfigDescription(
                     "Where focus comes from: mod uses the Horizon focus message, always forces input on.",
                     new AcceptableValueList<string>("mod", "always")));
+            this.cameraFromMinecraft = this.Config.Bind(
+                "Input",
+                "CameraFromMinecraft",
+                false,
+                "Test mode: let the Minecraft camera own the view and snap V1 to it. Must match the mod's Camera setting.");
             this.handshakeTimeoutMs = this.Config.Bind(
                 "Link",
                 "HandshakeTimeoutMs",

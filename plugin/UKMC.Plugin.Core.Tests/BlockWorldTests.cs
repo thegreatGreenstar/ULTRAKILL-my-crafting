@@ -19,6 +19,49 @@ internal static class BlockWorldTests
         run("border faces cull against a cached neighbour", BorderCullsAgainstNeighbour);
         run("a missing neighbour draws the border face", MissingNeighbourDraws);
         run("anchor maps blocks with a mirrored x", AnchorMapsMirrored);
+        run("a teleport resets the anchor once", TeleportResetsAnchor);
+        run("player rotation is kept with the position", KeepsPlayerRotation);
+    }
+
+    private static void KeepsPlayerRotation()
+    {
+        var world = new BlockWorld();
+        world.Open(World(1));
+        Equal(null, world.PlayerRot, "none before a message");
+        world.MovePlayer(PlayerAt(0, 64, 0));
+        world.MovePlayer(new Player
+        {
+            WorldId = 1,
+            Pos = new double[] { 0, 64, 0 },
+            Rot = new float[] { 90f, -10f },
+            SkyLight = 1f,
+        });
+        Equal(90f, world.PlayerRot[0], "yaw");
+        Equal(-10f, world.PlayerRot[1], "pitch");
+    }
+
+    private static Player PlayerAt(double x, double y, double z)
+    {
+        return new Player
+        {
+            WorldId = 1,
+            Pos = new double[] { x, y, z },
+            Rot = new float[] { 0, 0 },
+            SkyLight = 1f,
+        };
+    }
+
+    private static void TeleportResetsAnchor()
+    {
+        var world = new BlockWorld();
+        world.Open(World(1));
+        world.MovePlayer(PlayerAt(0, 64, 0));
+        Equal(false, world.TakeAnchorReset(), "no jump yet");
+        world.MovePlayer(PlayerAt(1, 64, 0));
+        Equal(false, world.TakeAnchorReset(), "a small move is not a jump");
+        world.MovePlayer(PlayerAt(1, 64, 200));
+        Equal(true, world.TakeAnchorReset(), "a teleport resets the anchor");
+        Equal(false, world.TakeAnchorReset(), "only once");
     }
 
     private static World World(uint id)

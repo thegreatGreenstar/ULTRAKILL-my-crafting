@@ -35,7 +35,7 @@ namespace UKMC.Plugin
         public const ushort ProtocolMax = 1;
 
         /// <summary>Minimum gap between `state` messages.</summary>
-        public const int StateIntervalMs = 100;
+        public const int StateIntervalMs = 10;
 
         /// <summary>Minimum gap between `hud` messages.</summary>
         public const int HudIntervalMs = 250;

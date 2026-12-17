@@ -69,6 +69,8 @@ namespace UKMC.Plugin.BepInEx
         private readonly Dictionary<SectionKey, SectionObject> objects =
             new Dictionary<SectionKey, SectionObject>();
         private uint shownWorld;
+        private int placed;
+        private float nextReport;
 
         public LinkListener Listener
         {
@@ -84,6 +86,7 @@ namespace UKMC.Plugin.BepInEx
                 this.shownWorld = id;
                 this.Clear();
                 this.anchor.Clear();
+                this.placed = 0;
                 if (id != 0)
                 {
                     UkmcPlugin.Log.LogInfo("block world " + id + ": streaming sections");
@@ -95,24 +98,61 @@ namespace UKMC.Plugin.BepInEx
                 this.Destroy(key);
             }
 
-            if (!this.anchor.IsSet)
+            if (!this.anchor.IsSet || this.world.TakeAnchorReset())
             {
+                this.anchor.Clear();
                 this.TryAnchor();
             }
 
-            if (!this.anchor.IsSet || id == 0)
+            if (this.anchor.IsSet)
+            {
+                var watch = Stopwatch.StartNew();
+                SectionKey section;
+                SectionMesh mesh;
+                while (watch.Elapsed.TotalMilliseconds < FrameBudgetMs
+                    && this.world.TryTakeNearest(out section, out mesh))
+                {
+                    this.Apply(section, mesh);
+                    this.placed++;
+                }
+            }
+
+            if (Time.realtimeSinceStartup >= this.nextReport)
+            {
+                this.nextReport = Time.realtimeSinceStartup + 5f;
+                UkmcPlugin.Log.LogInfo(
+                    "block world " + id + ": " + this.placed + " sections placed, "
+                    + this.objects.Count + " live, anchor "
+                    + (this.anchor.IsSet ? "set" : "unset")
+                    + ", player " + (this.world.PlayerPos != null ? "pos" : "none")
+                    + ", v1 " + (MonoSingleton<NewMovement>.Instance != null ? "ok" : "none")
+                    + ", timeScale " + Time.timeScale
+                    + ", scene " + SceneHelper.CurrentScene);
+            }
+        }
+
+        /// <summary>
+        /// The test mode where Minecraft owns the view: V1's camera and body
+        /// follow the player's yaw and pitch instead of the reverse, so the mod
+        /// stops cancelling Minecraft's turn and stops mirroring V1's pose.
+        /// </summary>
+        public void FollowMinecraftCamera(bool enabled)
+        {
+            if (!enabled)
             {
                 return;
             }
 
-            var watch = Stopwatch.StartNew();
-            SectionKey section;
-            SectionMesh mesh;
-            while (watch.Elapsed.TotalMilliseconds < FrameBudgetMs
-                && this.world.TryTakeNearest(out section, out mesh))
+            float[] rot = this.world.PlayerRot;
+            NewMovement v1 = MonoSingleton<NewMovement>.Instance;
+            CameraController camera = MonoSingleton<CameraController>.Instance;
+            if (rot == null || rot.Length < 2 || v1 == null || camera == null || camera.cam == null)
             {
-                this.Apply(section, mesh);
+                return;
             }
+
+            camera.cam.transform.rotation = Quaternion.Euler(rot[1], rot[0], 0f);
+            v1.transform.rotation = Quaternion.Euler(0f, rot[0], 0f);
         }
 
         /// <summary>
@@ -123,7 +163,7 @@ namespace UKMC.Plugin.BepInEx
         {
             double[] player = this.world.PlayerPos;
             NewMovement v1 = MonoSingleton<NewMovement>.Instance;
-            if (player == null || player.Length < 3 || v1 == null || v1.playerCollider == null)
+            if (player == null || player.Length < 3 || v1 == null)
             {
                 return;
             }
@@ -137,11 +177,15 @@ namespace UKMC.Plugin.BepInEx
             }
 
             Transform t = v1.transform;
-            Bounds bounds = v1.playerCollider.bounds;
+            // The sandbox and menus can lack the collider; the transform
+            // height is then the best feet estimate, as in the snapshot.
+            float feetY = v1.playerCollider != null
+                ? v1.playerCollider.bounds.min.y
+                : t.position.y;
             this.anchor.Set(
                 this.world.WorldId,
                 player,
-                new[] { t.position.x, bounds.min.y, t.position.z });
+                new[] { t.position.x, feetY, t.position.z });
         }
 
         private void Apply(SectionKey key, SectionMesh mesh)

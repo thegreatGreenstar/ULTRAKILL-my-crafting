@@ -747,17 +747,33 @@ impl Session {
                 }
             }
             if let Some(world) = outbox.take_world()
-                && send_message(stream, &world, context).is_err()
+                && let Err(error) = send_message(stream, &world, context)
             {
+                note(
+                    &self.dir,
+                    &format!("send failed {}: {}", error.code.as_str(), error.detail),
+                );
                 return;
             }
             while let Some(message) = outbox.pop() {
-                if send_message(stream, &message, context).is_err() {
+                if let Err(error) = send_message(stream, &message, context) {
+                    note(
+                        &self.dir,
+                        &format!("send failed {}: {}", error.code.as_str(), error.detail),
+                    );
                     return;
                 }
             }
             while let Some(payload) = outbox.pop_section() {
-                if send_record(stream, RecordKind::Section, &payload, context).is_err() {
+                if let Err(error) = send_record(stream, RecordKind::Section, &payload, context) {
+                    note(
+                        &self.dir,
+                        &format!(
+                            "section send failed {}: {}",
+                            error.code.as_str(),
+                            error.detail
+                        ),
+                    );
                     return;
                 }
             }

@@ -125,6 +125,11 @@ namespace UKMC.Plugin.Core
         private BlockPalette palette = new BlockPalette();
         private uint worldId;
         private double[] player;
+        private float[] playerRot;
+        private bool anchorReset;
+
+        /// <summary>A teleport-sized jump in the player position.</summary>
+        public const double JumpDistance = 4.0;
 
         /// <summary>The open world id, 0 when no world is open.</summary>
         public uint WorldId
@@ -174,6 +179,8 @@ namespace UKMC.Plugin.Core
                 // world.at is the camera (eye) position, while the anchor
                 // pairs V1's feet with the player's feet. Wait for `player`.
                 this.player = null;
+                this.playerRot = null;
+                this.anchorReset = false;
             }
         }
 
@@ -285,11 +292,53 @@ namespace UKMC.Plugin.Core
 
             lock (this.gate)
             {
-                if (player.WorldId == this.worldId)
+                if (player.WorldId != this.worldId || player.Pos == null)
                 {
-                    this.player = player.Pos;
+                    return;
+                }
+
+                // A jump this large is the puppet teleporting the body onto
+                // V1, so the old anchor pairs two different moments and must
+                // be rebuilt from the new position.
+                if (this.player != null && Distance(this.player, player.Pos) > JumpDistance)
+                {
+                    this.anchorReset = true;
+                }
+
+                this.player = player.Pos;
+                this.playerRot = player.Rot;
+            }
+        }
+
+        /// <summary>The last player rotation [yaw, pitch], null before one arrives.</summary>
+        public float[] PlayerRot
+        {
+            get
+            {
+                lock (this.gate)
+                {
+                    return this.playerRot;
                 }
             }
+        }
+
+        /// <summary>True once after the player position jumped (a teleport).</summary>
+        public bool TakeAnchorReset()
+        {
+            lock (this.gate)
+            {
+                bool reset = this.anchorReset;
+                this.anchorReset = false;
+                return reset;
+            }
+        }
+
+        private static double Distance(double[] a, double[] b)
+        {
+            double dx = a[0] - b[0];
+            double dy = a[1] - b[1];
+            double dz = a[2] - b[2];
+            return Math.Sqrt(dx * dx + dy * dy + dz * dz);
         }
 
         /// <summary>Section coordinates the view must destroy, oldest first.</summary>

@@ -7,7 +7,7 @@
 //! returns to Steve mode, and the inventory key closes it and opens the player
 //! inventory instead. In the picture screen the pointer is grabbed, so look
 //! comes from `mod_screen_mouse_motion`; in the world it comes from
-//! `player_turn`, in the same 0.15-degree units.
+//! `player_turn`, whose Entity.turn units feed ULTRAKILL's mouse as-is.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -25,8 +25,6 @@ use crate::link::Link;
 use crate::settings::Settings;
 
 const SNAPSHOT_INTERVAL: Duration = Duration::from_millis(100);
-/// `player_turn` reports Entity.turn units, 0.15 degrees each.
-const DEGREES_PER_TURN_UNIT: f32 = 0.15;
 
 #[derive(Default)]
 struct State {
@@ -256,16 +254,32 @@ impl Input {
         if !settings.v1() || (event.xo == 0.0 && event.yo == 0.0) {
             return Flow::Continue;
         }
+        if settings.camera_from_minecraft() {
+            // The Minecraft camera owns the view in this test mode: its turn
+            // stays and no look is forwarded, so V1 does not turn from the
+            // mouse. The plugin snaps V1 to the player's rotation instead.
+            return Flow::Continue;
+        }
+        if !crate::puppet::Puppet::driving(link, settings) {
+            // No fresh V1 pose (a menu, a pause): nothing mirrors the view,
+            // so Minecraft's own turn must keep working.
+            return Flow::Continue;
+        }
         let mut state = self.state.lock().unwrap();
-        state.look[0] += (event.xo as f32) * DEGREES_PER_TURN_UNIT;
-        state.look[1] += (event.yo as f32) * DEGREES_PER_TURN_UNIT;
+        // Entity.turn units are already about one mouse pixel each at
+        // Minecraft's default sensitivity, which is the unit ULTRAKILL's
+        // Input System expects. Converting them to degrees first made the
+        // look far slower than the real game.
+        state.look[0] += event.xo as f32;
+        state.look[1] += event.yo as f32;
         if state.active {
             publish(link, &mut state);
         }
-        // The look reaches ULTRAKILL, and the vanilla turn stays too: V1's own
-        // view does not turn from our look deltas yet, so Minecraft's camera
-        // is the only working one. The puppet follows V1's position only.
-        Flow::Continue
+        // V1 owns the view: the look goes to ULTRAKILL through the virtual
+        // mouse, V1 turns there, and the puppet mirrors V1's rotation back
+        // onto the player so the camera follows. Minecraft's own turn must
+        // not compete, so it is cancelled.
+        Flow::Cancel
     }
 
     pub fn movement_input(&self, _event: &mut MovementInputEvent, _settings: &Settings) {

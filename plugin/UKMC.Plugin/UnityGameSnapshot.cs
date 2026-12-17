@@ -26,6 +26,9 @@ namespace UKMC.Plugin.BepInEx
     {
         private const float UnitsPerBlock = 2f;
 
+        /// <summary>The last yaw with a usable horizontal direction.</summary>
+        private float lastYaw;
+
         private static readonly FieldInfo StyleMeter = typeof(StyleHUD).GetField(
             "currentMeter", BindingFlags.Instance | BindingFlags.NonPublic);
 
@@ -64,13 +67,24 @@ namespace UKMC.Plugin.BepInEx
             Transform view = camera.cam.transform;
             // Unity is left-handed and Minecraft right-handed: the wire uses
             // Minecraft's convention, so x is mirrored, as upstream's Coords
-            // does. Yaw and pitch already agree (both clockwise-positive).
+            // does. Yaw and pitch come from the forward vector rather than
+            // Euler angles, which swap and flip axes once the camera rolls or
+            // looks near vertical. Pitch stays positive-down like Minecraft's.
+            Vector3 forward = view.forward;
+            Vector3 right = view.right;
+            Vector3 up = view.up;
+            // Straight up or down the horizontal part vanishes and yaw is
+            // undefined, so the last stable yaw is kept instead of letting
+            // atan2 snap between values.
+            float horizontal = new Vector2(forward.x, forward.z).magnitude;
+            float yaw = horizontal > 0.001f
+                ? Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg
+                : this.lastYaw;
+            this.lastYaw = yaw;
+            float pitch = Mathf.Asin(Mathf.Clamp(-forward.y, -1f, 1f)) * Mathf.Rad2Deg;
+            float roll = Mathf.Atan2(-right.y, up.y) * Mathf.Rad2Deg;
             Vector3 eye = view.position / UnitsPerBlock;
             eye.x = -eye.x;
-            Vector3 euler = view.rotation.eulerAngles;
-            float yaw = Wrap180(euler.y);
-            float pitch = Mathf.Clamp(Wrap180(euler.x), -90f, 90f);
-            float roll = Wrap180(euler.z);
             Vector3 feet = new Vector3(
                 -player.transform.position.x,
                 player.playerCollider != null
@@ -258,21 +272,6 @@ namespace UKMC.Plugin.BepInEx
             }
 
             return text.Length <= max ? text : text.Substring(0, max);
-        }
-
-        private static float Wrap180(float degrees)
-        {
-            degrees %= 360f;
-            if (degrees > 180f)
-            {
-                degrees -= 360f;
-            }
-            else if (degrees < -180f)
-            {
-                degrees += 360f;
-            }
-
-            return degrees;
         }
     }
 }
