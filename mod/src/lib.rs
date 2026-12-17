@@ -11,6 +11,7 @@ mod hud;
 mod input;
 mod link;
 mod picture;
+mod puppet;
 mod settings;
 
 use std::sync::{Arc, Mutex};
@@ -23,9 +24,10 @@ use mod_api::{
     GuiRenderPostEvent, Hooks, InputKeyEvent, KeyAction, KeyMappingPreEvent, KeyRegistration,
     MouseButtonPreEvent, MouseScrollingEvent, MovementInputEvent, PlayerTurnEvent, Registrar,
     RegistrationContext, RenderHandEvent, ScreenKeyPressedPreEvent, ScreenMouseScrolledPreEvent,
-    ScreenRenderPostEvent, Text,
+    ScreenRenderPostEvent, ServerHost, ServerTickEvent, Text,
 };
 use picture::Picture;
+use puppet::Puppet;
 use settings::{Settings, mode};
 use ukmc_protocol::message::{Focus, Message, SwitchReason, World, WorldClose, WorldMode};
 
@@ -38,6 +40,7 @@ struct Mod {
     picture: Picture,
     hud: Overlay,
     input: Input,
+    puppet: Puppet,
     settings: Arc<Settings>,
     last_status: Mutex<Option<LinkStatus>>,
     last_mode: Mutex<Option<bool>>,
@@ -109,6 +112,7 @@ impl Hooks for Mod {
         self.report_status(host);
         self.fallback_after_switch(host);
         self.input.tick(host, &self.link, &self.settings);
+        self.puppet.client_tick(host, &self.link, &self.settings);
         let shared = self.link.shared();
         let frame = shared.take_frame();
         self.picture.tick(
@@ -117,6 +121,10 @@ impl Hooks for Mod {
             frame,
             !self.input.pending_inventory() && !self.settings.settings_requested(),
         );
+    }
+
+    fn server_tick(&self, host: &mut dyn ServerHost, _: &mut ServerTickEvent) {
+        self.puppet.server_tick(host, &self.link, &self.settings);
     }
 
     fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
