@@ -176,6 +176,7 @@ fn run_transport(transport: &str) {
         frames.push(frame);
     }
     link.stop();
+    let lifecycle = std::fs::read_to_string(dir.join("lifecycle.log")).unwrap_or_default();
     let _ = std::fs::remove_dir_all(&dir);
 
     assert!(
@@ -216,6 +217,19 @@ fn run_transport(transport: &str) {
     assert_eq!(hud.weapon.name, "Revolver");
     assert_eq!(hud.weapon.ammo, 6);
     let token = rendezvous.token;
+    assert!(
+        lifecycle.contains("start mod="),
+        "no start line: {lifecycle}"
+    );
+    assert!(
+        lifecycle.contains("ready protocol=1"),
+        "no ready line: {lifecycle}"
+    );
+    assert!(lifecycle.contains("stop"), "no stop line: {lifecycle}");
+    assert!(
+        !lifecycle.contains(&token),
+        "the lifecycle log holds the token"
+    );
     assert!(
         !stdout.contains(&token) && !stderr.contains(&token),
         "the fake peer logged the token"

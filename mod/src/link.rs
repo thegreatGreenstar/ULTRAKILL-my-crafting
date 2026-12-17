@@ -170,6 +170,8 @@ impl Shared {
         let mut inner = self.inner.lock().unwrap();
         inner.protocol = Some(protocol);
         inner.last_error = None;
+        inner.switch_pending = None;
+        inner.switch_error = None;
         inner.status = LinkStatus::Connected {
             protocol,
             transport,
@@ -212,6 +214,12 @@ impl Shared {
         self.inner.lock().unwrap().requested_mode = mode;
     }
 
+    fn begin_switch(&self, seq: u64) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.switch_pending = Some(seq);
+        inner.switch_error = None;
+    }
+
     fn accept_switch_ack(&self, ack: SwitchAck) {
         let mut inner = self.inner.lock().unwrap();
         if inner.switch_pending != Some(ack.seq) {
@@ -247,6 +255,9 @@ struct Outgoing {
     queue: VecDeque<Message>,
     focus: Option<Focus>,
     switch: Option<(bool, ukmc_protocol::message::SwitchReason)>,
+    /// The latest world or world_close, resent to every new connection.
+    world: Option<Message>,
+    world_dirty: bool,
 }
 
 /// The game thread's side of the link.
@@ -261,12 +272,38 @@ impl Outbox {
                 queue: VecDeque::new(),
                 focus: None,
                 switch: None,
+                world: None,
+                world_dirty: false,
             }),
         }
     }
 
     pub fn send(&self, message: Message) {
-        self.outgoing.lock().unwrap().queue.push_back(message);
+        let mut outgoing = self.outgoing.lock().unwrap();
+        match message {
+            Message::World(_) | Message::WorldClose(_) => {
+                outgoing.world = Some(message);
+                outgoing.world_dirty = true;
+            }
+            other => outgoing.queue.push_back(other),
+        }
+    }
+
+    /// The world a freshly connected plugin should hear about at once.
+    fn current_world(&self) -> Option<Message> {
+        let mut outgoing = self.outgoing.lock().unwrap();
+        outgoing.world_dirty = false;
+        outgoing.world.clone()
+    }
+
+    /// A world message that changed since the last send.
+    fn take_world(&self) -> Option<Message> {
+        let mut outgoing = self.outgoing.lock().unwrap();
+        if !outgoing.world_dirty {
+            return None;
+        }
+        outgoing.world_dirty = false;
+        outgoing.world.clone()
     }
 
     pub fn set_focus(&self, focus: Focus) {
@@ -424,6 +461,13 @@ impl Session {
             pid: std::process::id(),
         };
         write_rendezvous(&dir, &rendezvous)?;
+        note(
+            &dir,
+            &format!(
+                "start mod={MOD_VERSION} port={port} session={session} pid={}",
+                std::process::id()
+            ),
+        );
         log::info!(target: TARGET, "link listening on 127.0.0.1:{port} session={session}");
         Ok(Self {
             dir,
@@ -464,6 +508,7 @@ impl Session {
         }
         let _ = fs::remove_file(self.dir.join("rendezvous.json"));
         let _ = fs::remove_file(&self.frame_path);
+        note(&self.dir, "stop");
         log::info!(target: TARGET, "link worker stopped");
     }
 
@@ -483,6 +528,10 @@ impl Session {
         match self.handshake(&mut stream, &mut reader, shared) {
             Ok((protocol, transport)) => {
                 shared.connected(protocol, transport);
+                note(
+                    &self.dir,
+                    &format!("ready protocol={protocol} transport={transport:?}"),
+                );
                 log::info!(target: TARGET, "link ready protocol={protocol} transport={transport:?}");
                 self.active(&mut stream, &mut reader, shared, outbox, stop, transport);
                 shared.disconnected();
@@ -496,6 +545,7 @@ impl Session {
                 log::info!(target: TARGET, "link session ended");
             }
             Err(failure) => {
+                note(&self.dir, &format!("rejected {}", failure.code.as_str()));
                 let range = (failure.code == ErrorCode::UnsupportedVersion)
                     .then_some((PROTOCOL_VERSION, PROTOCOL_VERSION));
                 let _ = send_error(&mut stream, &failure, RecordContext::control(), range);
@@ -632,12 +682,16 @@ impl Session {
         let mut last_frame_id = 0u64;
         let mut sent_focus: Option<Focus> = None;
         let mut switch_seq: u64 = 0;
+        let mut reset_seq: u64 = 0;
         let mut switch_ack_deadline: Option<Instant> = None;
 
         if let Some(focus) = outbox.take_focus()
             && send_message(stream, &Message::Focus(focus.clone()), context).is_ok()
         {
             sent_focus = Some(focus);
+        }
+        if let Some(world) = outbox.current_world() {
+            let _ = send_message(stream, &world, context);
         }
 
         loop {
@@ -667,13 +721,18 @@ impl Session {
                         reason,
                     };
                     if send_message(stream, &Message::Switch(request), context).is_ok() {
-                        shared.inner.lock().unwrap().switch_pending = Some(switch_seq);
+                        shared.begin_switch(switch_seq);
                         switch_ack_deadline = Some(Instant::now() + Duration::from_millis(1000));
                     }
                 } else {
                     // One request in flight: keep the newest wish for later.
                     outbox.outgoing.lock().unwrap().switch = Some((v1, reason));
                 }
+            }
+            if let Some(world) = outbox.take_world()
+                && send_message(stream, &world, context).is_err()
+            {
+                return;
             }
             while let Some(message) = outbox.pop() {
                 if send_message(stream, &message, context).is_err() {
@@ -753,10 +812,11 @@ impl Session {
                         inner.acked_mode = WorldMode::Steve;
                         inner.switch_error = Some("switch acknowledgement timed out".into());
                         drop(inner);
+                        reset_seq += 1;
                         let _ = send_message(
                             stream,
                             &Message::InputReset(ukmc_protocol::message::InputReset {
-                                seq: 0,
+                                seq: reset_seq,
                                 reason: ukmc_protocol::message::ResetReason::SwitchToSteve,
                             }),
                             context,
@@ -1144,6 +1204,17 @@ fn write_rendezvous(dir: &Path, rendezvous: &Rendezvous) -> Result<(), String> {
     }
     fs::rename(&tmp, &final_path)
         .map_err(|error| format!("cannot publish the rendezvous file: {error}"))
+}
+
+fn note(dir: &Path, line: &str) {
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(dir.join("lifecycle.log"))
+    {
+        let _ = writeln!(file, "{} {line}", now_ms());
+    }
 }
 
 fn effective_uid() -> u32 {

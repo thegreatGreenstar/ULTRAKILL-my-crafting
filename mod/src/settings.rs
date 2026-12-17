@@ -123,12 +123,17 @@ impl Settings {
         self.selected.store(next as usize, Ordering::Release);
     }
 
-    pub fn request_settings(&self) {
-        self.want_settings.store(true, Ordering::Release);
+    pub fn toggle_settings_request(&self) {
+        let current = self.settings_requested();
+        self.want_settings.store(!current, Ordering::Release);
     }
 
-    pub fn take_settings_request(&self) -> bool {
-        self.want_settings.swap(false, Ordering::AcqRel)
+    pub(crate) fn settings_requested(&self) -> bool {
+        self.want_settings.load(Ordering::Acquire)
+    }
+
+    fn clear_settings_request(&self) {
+        self.want_settings.store(false, Ordering::Release);
     }
 
     pub fn notice(&self) -> Option<String> {
@@ -145,7 +150,11 @@ impl Settings {
 
     /// Open or close the settings screen in `client_tick_post`.
     pub fn tick(&self, host: &mut dyn ClientHost) {
-        if !self.take_settings_request() {
+        if self.screen() == Screen::Settings && host.mod_screen() != Some(MOD_ID) {
+            // Escape closed the screen in Horizon; return to the picture.
+            self.set_screen(Screen::None);
+        }
+        if !self.settings_requested() {
             return;
         }
         if self.screen() == Screen::Settings {
@@ -154,22 +163,31 @@ impl Settings {
                 host.mod_screen_close(MOD_ID);
             }
             self.set_screen(Screen::None);
+            self.clear_settings_request();
+            return;
+        }
+        if host.mod_screen().is_some() {
+            // Close the picture first; the settings screen opens next tick.
+            if host.mod_screen() == Some(MOD_ID) {
+                let _ = host.mod_screen_grab_pointer(MOD_ID, false);
+                host.mod_screen_close(MOD_ID);
+            }
+            self.set_screen(Screen::None);
             return;
         }
         if !host.playing() {
-            self.set_notice("The settings screen needs a world");
+            // The picture screen may still be closing; keep the request and
+            // try again on the next tick.
             return;
-        }
-        if host.mod_screen() == Some(MOD_ID) {
-            let _ = host.mod_screen_grab_pointer(MOD_ID, false);
-            host.mod_screen_close(MOD_ID);
         }
         if host.mod_screen_open(MOD_ID) {
             self.set_screen(Screen::Settings);
             self.clear_notice();
+            self.clear_settings_request();
             log::info!(target: TARGET, "settings screen opened");
         } else {
             self.set_notice("The settings screen could not open here");
+            self.clear_settings_request();
         }
     }
 
@@ -186,7 +204,8 @@ impl Settings {
         }
         match event.key {
             "key.keyboard.escape" => {
-                self.set_screen(Screen::None);
+                // Let Horizon close the screen. The screen kind is cleared on
+                // the next tick, and the picture reopens when V1 mode is on.
                 Flow::Continue
             }
             "key.keyboard.up" => {

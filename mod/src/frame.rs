@@ -147,7 +147,7 @@ impl SegmentMap {
         if !state.new {
             return Ok(None);
         }
-        let taken = state.take().encode()?;
+        let mut taken = state.take().encode()?;
         loop {
             match mailbox.compare_exchange(word, taken, Ordering::AcqRel, Ordering::Acquire) {
                 Ok(_) => break,
@@ -157,6 +157,7 @@ impl SegmentMap {
                     if !state.new {
                         return Ok(None);
                     }
+                    taken = state.take().encode()?;
                 }
             }
         }

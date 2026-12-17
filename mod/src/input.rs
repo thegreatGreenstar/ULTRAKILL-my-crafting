@@ -75,7 +75,9 @@ impl Input {
         let our_screen = host.mod_screen() == Some(MOD_ID);
         let other_screen = host.current_screen().is_some() && !our_screen;
         let focused = host.window_focused();
-        let playing = host.playing();
+        // A mod screen puts `playing()` false, but the picture screen is the
+        // V1 play surface, so it counts as playing.
+        let playing = host.playing() || our_screen;
         let active = v1 && playing && focused && !other_screen;
 
         let mut state = self.state.lock().unwrap();

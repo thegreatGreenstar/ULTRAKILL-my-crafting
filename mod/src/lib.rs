@@ -22,7 +22,7 @@ use mod_api::{
     ClientHost, ClientSetupEvent, ClientStoppingEvent, ClientTickPostEvent, Flow,
     GuiRenderPostEvent, Hooks, InputKeyEvent, KeyAction, KeyMappingPreEvent, KeyRegistration,
     MouseButtonPreEvent, MouseScrollingEvent, MovementInputEvent, PlayerTurnEvent, Registrar,
-    RegistrationContext, RenderFrameEvent, ScreenKeyPressedPreEvent, ScreenMouseScrolledPreEvent,
+    RegistrationContext, ScreenKeyPressedPreEvent, ScreenMouseScrolledPreEvent,
     ScreenRenderPostEvent, Text,
 };
 use picture::Picture;
@@ -91,8 +91,12 @@ impl Hooks for Mod {
         self.input.tick(host, &self.link, &self.settings);
         let shared = self.link.shared();
         let frame = shared.take_frame();
-        self.picture
-            .tick(host, &self.settings, frame, !self.input.pending_inventory());
+        self.picture.tick(
+            host,
+            &self.settings,
+            frame,
+            !self.input.pending_inventory() && !self.settings.settings_requested(),
+        );
     }
 
     fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
@@ -103,7 +107,7 @@ impl Hooks for Mod {
                     return;
                 }
                 "key.keyboard.f6" => {
-                    self.settings.request_settings();
+                    self.settings.toggle_settings_request();
                     return;
                 }
                 _ => {}
@@ -172,10 +176,6 @@ impl Hooks for Mod {
         self.hud
             .draw(host, event.batch, &shared, mode(&self.settings));
     }
-
-    fn render_frame(&self, host: &dyn ClientHost, _: &mut RenderFrameEvent) -> Flow {
-        self.picture.frame(host, &self.settings)
-    }
 }
 
 impl Mod {
@@ -227,11 +227,13 @@ impl Mod {
     }
 
     fn sync_world(&self, host: &mut dyn ClientHost) {
-        let playing = host.playing();
-        let dimension = playing.then(|| host.dimension().to_string());
-        let camera = if playing { host.camera() } else { None };
+        // A world is present exactly while a local player is logged in. The
+        // player is still logged in behind a menu or the picture screen.
+        let in_world = host.local_player().is_some();
+        let dimension = in_world.then(|| host.dimension().to_string());
+        let camera = if in_world { host.camera() } else { None };
         let mut world = self.world.lock().unwrap();
-        if let (Some(dimension), Some(camera)) = (dimension, camera) {
+        if let Some(dimension) = dimension {
             let changed = !world.open || world.dimension != dimension;
             if changed {
                 world.next_id = world.next_id.wrapping_add(1).max(1);
@@ -243,7 +245,9 @@ impl Mod {
                     dimension,
                     min_y: -64,
                     max_y: 320,
-                    at: camera.position,
+                    at: camera
+                        .map(|camera| camera.position)
+                        .unwrap_or([0.0, 0.0, 0.0]),
                 }));
                 self.link.shared().set_world(world.id);
             }

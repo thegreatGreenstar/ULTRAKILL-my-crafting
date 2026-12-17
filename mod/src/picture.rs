@@ -8,7 +8,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use mod_api::{ClientHost, DrawContext, Flow, Identifier};
+use mod_api::{ClientHost, DrawContext, Identifier};
 use ukmc_protocol::message::WorldMode;
 
 use crate::MOD_ID;
@@ -39,11 +39,7 @@ impl Picture {
     ) {
         let mode = mode(settings);
         let screen = settings.screen();
-        if !host.playing() {
-            if host.mod_screen() == Some(MOD_ID) && screen == Screen::Picture {
-                host.mod_screen_close(MOD_ID);
-                settings.set_screen(Screen::None);
-            }
+        if !host.playing() && host.mod_screen() != Some(MOD_ID) {
             return;
         }
         if mode == WorldMode::V1 {
@@ -131,14 +127,6 @@ impl Picture {
     }
 
     /// Cancel the world while the picture screen is open.
-    pub fn frame(&self, host: &dyn ClientHost, settings: &Settings) -> Flow {
-        if host.mod_screen() == Some(MOD_ID) && settings.screen() == Screen::Picture {
-            Flow::Cancel
-        } else {
-            Flow::Continue
-        }
-    }
-
     /// Free the texture and close the screen on shutdown.
     pub fn stop(&self, host: &mut dyn ClientHost) {
         if host.mod_screen() == Some(MOD_ID) {
