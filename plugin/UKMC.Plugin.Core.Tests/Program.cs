@@ -39,6 +39,29 @@ internal static class Program
             return FakeHorizonRun.Run(args[1], transport, frames);
         }
 
+        if (args.Length >= 2 && args[0] == "--link-horizon")
+        {
+            string transport = "shm";
+            int frames = 5;
+            for (int index = 2; index + 1 < args.Length; index += 2)
+            {
+                if (args[index] == "--transport")
+                {
+                    transport = args[index + 1];
+                }
+                else if (args[index] == "--frames")
+                {
+                    frames = int.Parse(args[index + 1], System.Globalization.CultureInfo.InvariantCulture);
+                }
+                else
+                {
+                    throw new System.ArgumentException("unknown option " + args[index]);
+                }
+            }
+
+            return LinkHorizonRun.Run(args[1], transport, frames);
+        }
+
         Run("identity is stable", IdentityIsStable);
         Run("transport names round-trip", TransportNamesRoundTrip);
         Run("defaults validate", DefaultsValidate);
@@ -49,6 +72,7 @@ internal static class Program
         Run("startup report rejects bad options", StartupReportRejectsBadOptions);
         FrameTests.Register(Run);
         FocusTests.Register(Run);
+        LinkTests.Register(Run);
 
         Console.WriteLine(failures == 0
             ? "all plugin core tests pass"
