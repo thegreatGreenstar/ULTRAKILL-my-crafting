@@ -125,6 +125,7 @@ impl Shared {
         self.inner.lock().unwrap().status.clone()
     }
 
+    #[cfg(test)]
     pub fn frame_count(&self) -> u64 {
         self.frame_count.load(Ordering::Acquire)
     }
@@ -267,15 +268,9 @@ impl Outbox {
 
 /// Configuration for one link run. The game uses the defaults; tests set a
 /// temporary runtime directory so a real Horizon session is never touched.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct LinkConfig {
     pub runtime_dir: Option<PathBuf>,
-}
-
-impl Default for LinkConfig {
-    fn default() -> Self {
-        Self { runtime_dir: None }
-    }
 }
 
 /// The link worker handle held by the mod.
@@ -615,10 +610,10 @@ impl Session {
         let mut switch_seq: u64 = 0;
         let mut switch_ack_deadline: Option<Instant> = None;
 
-        if let Some(focus) = outbox.take_focus() {
-            if send_message(stream, &Message::Focus(focus.clone()), context).is_ok() {
-                sent_focus = Some(focus);
-            }
+        if let Some(focus) = outbox.take_focus()
+            && send_message(stream, &Message::Focus(focus.clone()), context).is_ok()
+        {
+            sent_focus = Some(focus);
         }
 
         loop {
@@ -633,12 +628,11 @@ impl Session {
                 log::info!(target: TARGET, "link stopped by the mod");
                 return;
             }
-            if let Some(focus) = outbox.take_focus() {
-                if sent_focus.as_ref() != Some(&focus)
-                    && send_message(stream, &Message::Focus(focus.clone()), context).is_ok()
-                {
-                    sent_focus = Some(focus);
-                }
+            if let Some(focus) = outbox.take_focus()
+                && sent_focus.as_ref() != Some(&focus)
+                && send_message(stream, &Message::Focus(focus.clone()), context).is_ok()
+            {
+                sent_focus = Some(focus);
             }
             if let Some((v1, reason)) = outbox.take_switch() {
                 if switch_ack_deadline.is_none() {
@@ -1076,6 +1070,7 @@ fn prepare_dir(dir: &Path) -> Result<File, String> {
         .read(true)
         .write(true)
         .create(true)
+        .truncate(false)
         .mode(0o600)
         .custom_flags(0o400000) // O_NOFOLLOW
         .open(dir.join("lock"))

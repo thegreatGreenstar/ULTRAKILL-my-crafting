@@ -8,18 +8,25 @@
 
 mod frame;
 mod link;
+mod picture;
 
 use std::sync::Mutex;
 
 use link::{Link, LinkConfig, LinkStatus, TARGET};
 use mod_api::{
-    ClientHost, ClientSetupEvent, ClientStoppingEvent, ClientTickPostEvent, Hooks, Text,
+    ClientHost, ClientSetupEvent, ClientStoppingEvent, ClientTickPostEvent, Flow, Hooks,
+    RenderFrameEvent, ScreenRenderPostEvent, Text,
 };
+use picture::Picture;
 use ukmc_protocol::message::{Focus, Message, World, WorldClose};
+
+/// The mod id: the owner of the key mappings, textures and mod screen.
+pub const MOD_ID: &str = "ukmc_horizon";
 
 #[derive(Default)]
 struct Mod {
     link: Link,
+    picture: Picture,
     last_status: Mutex<Option<LinkStatus>>,
     world: Mutex<WorldSync>,
 }
@@ -39,8 +46,9 @@ impl Hooks for Mod {
         self.link.start(LinkConfig::default());
     }
 
-    fn client_stopping(&self, _host: &mut dyn ClientHost, _: &mut ClientStoppingEvent) {
+    fn client_stopping(&self, host: &mut dyn ClientHost, _: &mut ClientStoppingEvent) {
         log::info!(target: TARGET, "ULTRAKILL-my-crafting stopping");
+        self.picture.stop(host);
         self.link.stop();
     }
 
@@ -51,6 +59,18 @@ impl Hooks for Mod {
             playing: host.playing(),
         });
         self.report_status(host);
+        let shared = self.link.shared();
+        let frame = shared.take_frame();
+        let mode = shared.snapshot().requested_mode;
+        self.picture.tick(host, mode, frame);
+    }
+
+    fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
+        self.picture.draw(host, event.draw);
+    }
+
+    fn render_frame(&self, host: &dyn ClientHost, _: &mut RenderFrameEvent) -> Flow {
+        self.picture.frame(host)
     }
 }
 

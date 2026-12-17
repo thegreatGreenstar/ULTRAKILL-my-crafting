@@ -68,10 +68,10 @@ fn wait_for_rendezvous(dir: &Path, timeout: Duration) -> Rendezvous {
     let start = Instant::now();
     let path = dir.join("rendezvous.json");
     while start.elapsed() < timeout {
-        if let Ok(bytes) = std::fs::read(&path) {
-            if let Ok(file) = Rendezvous::decode(&bytes) {
-                return file;
-            }
+        if let Ok(bytes) = std::fs::read(&path)
+            && let Ok(file) = Rendezvous::decode(&bytes)
+        {
+            return file;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -245,7 +245,7 @@ fn a_disjoint_version_range_is_refused_clearly() {
             .snapshot()
             .last_error
             .as_deref()
-            .map_or(true, |error| !error.contains("no common version"))
+            .is_none_or(|error| !error.contains("no common version"))
     {
         std::thread::sleep(Duration::from_millis(10));
     }

@@ -101,7 +101,7 @@ impl SegmentMap {
                 0,
             )
         };
-        if address == ptr::null_mut() || address as isize == -1 {
+        if address.is_null() || address as isize == -1 {
             return Err(io::Error::last_os_error());
         }
         let header = SegmentHeader {
@@ -160,7 +160,7 @@ impl SegmentMap {
                 }
             }
         }
-        let base = SLOT_0_OFFSET + usize::try_from(state.back).unwrap() * self.slot_stride as usize;
+        let base = SLOT_0_OFFSET + usize::from(state.back) * self.slot_stride as usize;
         if base + self.slot_stride as usize > self.length {
             return Err(ProtocolError::frame_invalid(
                 "slot leaves the mapped segment",

@@ -78,7 +78,7 @@ Separately, the picture upload route into Horizon:
 * (b) Capture higher and downscale before upload.
 * (c) Tile the picture within the 4 MiB per-mod budget.
 
-Record each chosen answer in this file and in the commit that implements it. The full constraints are in [docs/design.md](design.md#picture-path-on-horizon).
+Chosen on 2026-12-16: **(a)**, 1024x576 in one RGBA texture upscaled by `sprite`. It fits the 4 MiB budget and the 1024-pixel side limit, and the texture probe measured a 1024x576 update at 50 to 60 microseconds. The reasoning is in [docs/design.md](design.md#picture-path-on-horizon).
 
 For the maintainer: the licence of the companion ULTRAKILL plugin. UKPassthrough is MIT, so our plugin and mod can both be MIT unless a dependency forces otherwise. Horizon's `horizon-mod-api` is LGPL-3.0-or-later and is linked, not copied.
 
