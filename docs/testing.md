@@ -42,6 +42,13 @@ The plugin core suite runs without the game or BepInEx:
 dotnet run --project plugin/UKMC.Plugin.Core.Tests
 ```
 
+The Horizon mod crate under `mod/` builds, formats, lints and tests against the SDK pinned in its manifest. Its unit tests need neither game; the link tests run the fake ULTRAKILL peer:
+
+```sh
+cd mod && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+cd mod && cargo horizon-mod build && cargo horizon-mod check target/horizon-mod/ukmc_horizon.hmod
+```
+
 It covers the frame sender: the slot bytes are compared with the shared fixtures, the exchange mailbox runs under a real producer and consumer thread pair, the TCP fallback is checked for newest-frame coalescing, and a source scan asserts that the frame path has no Win32 import. It also covers the focus policy: the mod's `focus` report gates input and the pointer, a release fires once on the losing edge, the `always` config source bypasses the report, and a source scan asserts that the shipped plugin has no Win32 window import. When the .NET SDK is present, `tests/test_frame_sender_interop.py` emits a scripted sender run and replays the segment, slot and frame record through `tools/fake_peers/wire.py`, so the C# bytes are checked by the independent Python contract. `tests/test_frame_link_interop.py` goes further and runs the plugin-side link harness in the same test project against `tools/fake_peers/fake_horizon.py`: the C# sender completes the handshake and delivers verified frames over both the shared mailbox and TCP records, and the fake Horizon peer checks each frame's pixels before reporting PASS. The plugin host itself still builds against the local game assemblies:
 
 ```sh
@@ -67,7 +74,7 @@ The GitHub Actions workflow `.github/workflows/docs.yml` runs both documentation
 
 These commands are targets. Add each one here and to `AGENTS.md` when its project exists.
 
-* Horizon mod tool: `cargo horizon-mod new <path> --template native`, `cargo horizon-mod build`, `cargo horizon-mod check target/horizon-mod/<id>.hmod`, and `cargo horizon-mod run -- --resources <dir>` [HORIZON-MOD].
+* Horizon mod tool: `cargo horizon-mod new <path> --template native`, `cargo horizon-mod build`, `cargo horizon-mod check target/horizon-mod/<id>.hmod`, and `cargo horizon-mod run -- --resources <dir>` [HORIZON-MOD]. The `mod/` crate runs `build`, `check`, `cargo fmt`, `cargo clippy` and `cargo test` today.
 * Rust native mod: `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test`.
 * Horizon API reference: `cargo doc -p horizon-mod-api --no-deps` against the pinned Horizon checkout.
 * C# plugin: `dotnet build` against the assemblies in the local ULTRAKILL `Managed` folder or against stubs in tests.

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "ukmc-horizon"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "The Horizon half of ULTRAKILL-my-crafting: link, V1 picture, HUD and input."
+
+[lib]
+crate-type = ["dylib"]
+
+[dependencies]
+# The pinned SDK's API crate, fetched into .horizon/sdk/ by any `cargo horizon-mod` command.
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
+# The version 1 wire contract shared with the ULTRAKILL plugin.
+ukmc-protocol = { path = "../protocol/rust" }
+log = "0.4"

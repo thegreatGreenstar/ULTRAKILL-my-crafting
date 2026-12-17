@@ -1,0 +1,14 @@
+id = "ukmc_horizon"
+name = "ULTRAKILL-my-crafting"
+version = "0.1.0"
+description = "Play Minecraft 26.3 on Horizon as V1 from ULTRAKILL."
+authors = ["Vigo"]
+# A native client mod: Rust in src/, compiled by the launcher against the game build [native] pins.
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+
+[native]
+game = "26.3"
+horizon = "7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
+mixins = "4b21053b491513f3991272cca1898e39889de06c"
