@@ -9,9 +9,11 @@
 * [Wire protocol](#wire-protocol)
 * [Picture path](#picture-path)
 * [Gameplay features](#gameplay-features)
+* [Underwater and lava](#underwater-and-lava)
 * [Linux in upstream](#linux-in-upstream)
 * [What to keep](#what-to-keep)
 * [What to replace](#what-to-replace)
+* [Parity tracking](#parity-tracking)
 
 Reference notes for the behaviour this project ports. Facts are pinned to UKPassthrough tag 0.2.0, commit d38625e1c11359372708631931cd85232abd0ef3 [UKP].
 
@@ -75,6 +77,16 @@ The upstream README lists [UKP-README]:
 * Steve mode on F7, where ULTRAKILL enemies stay and fight Steve.
 * Settings menu with progression, balance, safe building and potato mode.
 * Online multiplayer through LAN, Essential, e4mc or a Fabric server, version 0.2.0.
+
+## Underwater and lava
+
+Upstream streams fluid cells from Minecraft to ULTRAKILL instead of sampling V1's surroundings. Each section carries a fluid kind and surface height per cell, written as one byte `kind << 5 | height` from Minecraft's `FluidState.getHeight`. A still pool's top is about 14/16, a cell is 16/16 when the same fluid sits above it, and flowing blocks carry their actual height. Source and flowing are not told apart beyond that height, two cells merge only at equal height, and only full-height cells merge upward. `BlockWorld.Liquids` merges the cells into one ULTRAKILL `Water` for water and one for lava, as trigger boxes on layer 4 [UKP].
+
+Detection is ULTRAKILL's own. The `Water` triggers fill `NewMovement.touchingWaters`, and `UnderwaterController.inWater` drives the camera [UKP]. Upstream patches nothing for jump, dash, slam or oxygen. V1 moves with ULTRAKILL's native water code (slower sinking, floating, splashes, muffled sound, surface skim, slowed projectiles), and bubble columns are applied as vertical push by `PlayerRules`. Lava is the same `Water` with `notWet = true`, so it has no splashes or bubbles, while Minecraft's lava damage still burns V1. V1 does not drown. What exactly ULTRAKILL's water code does to jump, dash, slam and weapons is *(unverified)*: the `Water`, `UnderwaterController` and `NewMovement` sources are not in the upstream repository, so that part is upstream's description, not read code. The file and line references come from a read of the repository's default branch on 2026-12-17, not re-checked against the pinned 0.2.0 tag *(unverified)*.
+
+On the Minecraft side the puppet is pinned to V1 every tick with zero motion and `setOnGround(true)`, its server `travel` is cancelled and `noPhysics` is set, so Minecraft's water and lava physics never move it [UKP]. While driving, `canBreatheUnderwater` is forced true, the air bar is hidden and `DROWN` damage is dropped. `isAffectedByBlocks` stays true, so lava, fire, cactus, magma, portals, pressure plates and tripwires still notice the puppet, and damage that is not dropped, including lava and fire, is redirected to V1. Bare-hand mining still calls `getDestroyProgress`, so the underwater mining penalty applies. The camera is V1's, so Minecraft's bob, hurt tilt, nausea and portal wobble are cancelled. Mobs chase the puppet at V1's position, and bubble columns become block traits applied to V1's velocity.
+
+Our version 1 section record has no fluid plane: it carries block ids only, and its `flags` and `reserved` fields must be 0 (see [protocol.md](protocol.md)). Carrying fluids is a protocol version bump, and the open choices are in [design.md](design.md#open-questions).
 
 ## Linux in upstream
 
