@@ -18,6 +18,8 @@ const WHITE: u32 = 0xffff_ffff;
 const PANEL: u32 = 0x9900_0000;
 const HEALTH: u32 = 0xffff_3b30;
 const HEALTH_BACK: u32 = 0x6600_0000;
+const HARD_DAMAGE: u32 = 0xff7a_1f1f;
+const STAMINA: u32 = 0xff38_d430;
 const STYLE: u32 = 0xffff_c400;
 const PARRY: u32 = 0xffff_e000;
 const NOTICE: u32 = 0xffff_ffff;
@@ -52,6 +54,7 @@ impl Overlay {
             && hud.visible
         {
             health(draw, layout, hud);
+            stamina(draw, layout, hud);
             style(draw, layout, hud);
             weapon(draw, layout, hud);
             parry(draw, layout, hud);
@@ -80,6 +83,9 @@ fn health(draw: &mut dyn DrawContext, layout: Layout, hud: &Hud) {
         0.0
     };
     draw.fill([rect[0], rect[1], rect[2] * fraction, rect[3]], HEALTH);
+    if let Some(locked) = locked_rect(rect, hud.hard_damage.unwrap_or(0.0), hud.max_health) {
+        draw.fill(locked, HARD_DAMAGE);
+    }
     let text = format!("{:.0}", hud.health.max(0.0));
     draw.text(
         &text,
@@ -87,6 +93,46 @@ fn health(draw: &mut dyn DrawContext, layout: Layout, hud: &Hud) {
         WHITE,
         true,
     );
+}
+
+fn stamina(draw: &mut dyn DrawContext, layout: Layout, hud: &Hud) {
+    let Some(stamina) = hud.stamina else {
+        return;
+    };
+    let rect = layout.stamina;
+    panel(
+        draw,
+        [rect[0] - 2.0, rect[1] - 2.0, rect[2] + 4.0, rect[3] + 4.0],
+    );
+    draw.fill(rect, HEALTH_BACK);
+    draw.fill(filled(rect, stamina), STAMINA);
+}
+
+/// The part of the health bar locked by hard damage, or `None` when nothing
+/// is locked.
+fn locked_rect(rect: [f32; 4], hard_damage: f32, max_health: f32) -> Option<[f32; 4]> {
+    if max_health <= 0.0 || hard_damage <= 0.0 {
+        return None;
+    }
+    let fraction = (hard_damage / max_health).clamp(0.0, 1.0);
+    if fraction <= 0.0 {
+        return None;
+    }
+    Some([
+        rect[0] + rect[2] * (1.0 - fraction),
+        rect[1],
+        rect[2] * fraction,
+        rect[3],
+    ])
+}
+
+fn filled(rect: [f32; 4], fraction: f32) -> [f32; 4] {
+    [
+        rect[0],
+        rect[1],
+        rect[2] * fraction.clamp(0.0, 1.0),
+        rect[3],
+    ]
 }
 
 fn style(draw: &mut dyn DrawContext, layout: Layout, hud: &Hud) {
@@ -252,6 +298,7 @@ pub struct Layout {
     pub gap: f32,
     pub char_width: f32,
     pub health: [f32; 4],
+    pub stamina: [f32; 4],
     pub style: [f32; 4],
     pub weapon: [f32; 4],
     pub center: [f32; 2],
@@ -267,16 +314,23 @@ impl Layout {
         let health_max = width * 0.45;
         let health_min = (unit * 80.0).min(health_max);
         let health_width = (width * 0.32).clamp(health_min, health_max);
+        let health = [
+            margin,
+            height - margin - unit * 8.0,
+            health_width,
+            unit * 8.0,
+        ];
         Self {
             size: [width, height],
             unit,
             gap,
             char_width: unit * 6.0,
-            health: [
+            health,
+            stamina: [
                 margin,
-                height - margin - unit * 8.0,
-                health_width,
-                unit * 8.0,
+                health[1] - unit * 5.0 - gap,
+                health_width * 0.8,
+                unit * 4.0,
             ],
             style: [
                 (width - margin - unit * 100.0).max(0.0),
@@ -312,6 +366,8 @@ mod tests {
             assert!(layout.health[1] >= 0.0);
             assert!(layout.health[0] + layout.health[2] <= size[0] + 0.01);
             assert!(layout.health[1] + layout.health[3] <= size[1] + 0.01);
+            assert!(layout.stamina[0] + layout.stamina[2] <= size[0] + 0.01);
+            assert!(layout.stamina[1] + layout.stamina[3] <= layout.health[1] + 0.01);
             assert!(layout.style[0] >= 0.0);
             assert!(layout.style[0] + layout.style[2] <= size[0] + 0.01);
             assert!(layout.weapon[0] >= 0.0);
@@ -327,5 +383,19 @@ mod tests {
         assert_eq!(small.unit, 1.0);
         let huge = Layout::new([8000.0, 8000.0]);
         assert_eq!(huge.unit, 4.0);
+    }
+
+    #[test]
+    fn bars_stay_inside_the_health_bar() {
+        let rect = [10.0, 20.0, 200.0, 8.0];
+        assert_eq!(filled(rect, 0.5), [10.0, 20.0, 100.0, 8.0]);
+        assert_eq!(filled(rect, -1.0), [10.0, 20.0, 0.0, 8.0]);
+        assert_eq!(filled(rect, 2.0), [10.0, 20.0, 200.0, 8.0]);
+        assert_eq!(locked_rect(rect, 0.0, 100.0), None);
+        let locked = locked_rect(rect, 25.0, 100.0).unwrap();
+        assert!((locked[0] - 160.0).abs() < 0.01);
+        assert!((locked[2] - 50.0).abs() < 0.01);
+        assert_eq!(locked_rect(rect, 200.0, 100.0).unwrap(), rect);
+        assert_eq!(locked_rect(rect, 10.0, 0.0), None);
     }
 }

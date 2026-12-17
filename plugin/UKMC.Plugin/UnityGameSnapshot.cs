@@ -32,6 +32,9 @@ namespace UKMC.Plugin.BepInEx
         private static readonly FieldInfo Difficulty = typeof(NewMovement).GetField(
             "difficulty", BindingFlags.Instance | BindingFlags.NonPublic);
 
+        private static readonly FieldInfo Stamina = typeof(NewMovement).GetField(
+            "stamina", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+
         // The assembly carries no rank-name string, so this maps rankIndex.
         // Cosmetic until the HUD work verifies it in game.
         private static readonly string[] RankLabels =
@@ -87,6 +90,8 @@ namespace UKMC.Plugin.BepInEx
 
             float health = Mathf.Clamp(player.hp - player.antiHp, 0f, 1000000f);
             float maxHealth = Mathf.Clamp(MaxHealth(player), 0.001f, 1000000f);
+            float? stamina = StaminaFraction(player);
+            float hardDamage = Mathf.Clamp(player.antiHp, 0f, 1000000f);
 
             StatsManager stats = MonoSingleton<StatsManager>.Instance;
             StyleHUD style = MonoSingleton<StyleHUD>.Instance;
@@ -110,6 +115,8 @@ namespace UKMC.Plugin.BepInEx
                 Visible = true,
                 Health = health,
                 MaxHealth = maxHealth,
+                Stamina = stamina,
+                HardDamage = hardDamage,
                 Style = new HudStyle
                 {
                     Rank = style != null ? RankLabel(style.rankIndex) : string.Empty,
@@ -131,6 +138,24 @@ namespace UKMC.Plugin.BepInEx
                 Parry = new HudParry { Warning = false, WindowMs = 0 },
                 Notice = new HudNotice { Text = string.Empty, TtlMs = 0 },
             };
+        }
+
+        private static float? StaminaFraction(NewMovement player)
+        {
+            try
+            {
+                if (Stamina == null)
+                {
+                    return null;
+                }
+
+                object value = Stamina.GetValue(player);
+                return value is float stamina ? Mathf.Clamp01(stamina) : (float?)null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
 
         private static float MaxHealth(NewMovement player)

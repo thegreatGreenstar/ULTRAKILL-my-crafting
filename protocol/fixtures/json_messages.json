@@ -102,6 +102,12 @@
     "payload_text": "{\"arm\":\"Feedbacker\",\"health\":100.0,\"max_health\":100.0,\"notice\":{\"text\":\"\",\"ttl_ms\":0},\"parry\":{\"warning\":false,\"window_ms\":0},\"seq\":5,\"style\":{\"meter\":0.5,\"rank\":\"S\",\"score\":1234},\"t\":\"hud\",\"visible\":true,\"weapon\":{\"alt\":false,\"ammo\":6,\"max_ammo\":6,\"name\":\"Revolver\",\"slot\":1,\"variation\":0}}"
   },
   {
+    "name": "hud/vitals",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"arm\":\"Feedbacker\",\"hard_damage\":20.0,\"health\":100.0,\"max_health\":100.0,\"notice\":{\"text\":\"\",\"ttl_ms\":0},\"parry\":{\"warning\":false,\"window_ms\":0},\"seq\":5,\"stamina\":0.75,\"style\":{\"meter\":0.5,\"rank\":\"S\",\"score\":1234},\"t\":\"hud\",\"visible\":true,\"weapon\":{\"alt\":false,\"ammo\":6,\"max_ammo\":6,\"name\":\"Revolver\",\"slot\":1,\"variation\":0}}"
+  },
+  {
     "name": "world",
     "type": "json",
     "valid": true,
@@ -418,6 +424,20 @@
     "valid": false,
     "payload_text": "{\"arm\":\"Feedbacker\",\"health\":100.0,\"max_health\":100.0,\"notice\":{\"text\":\"\",\"ttl_ms\":0},\"parry\":{\"warning\":false,\"window_ms\":0},\"seq\":5,\"style\":{\"meter\":0.5,\"rank\":\"AAAAA\",\"score\":1234},\"t\":\"hud\",\"visible\":true,\"weapon\":{\"alt\":false,\"ammo\":6,\"max_ammo\":6,\"name\":\"Revolver\",\"slot\":1,\"variation\":0}}",
     "error": "message_too_large"
+  },
+  {
+    "name": "hud/stamina-range",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"arm\":\"Feedbacker\",\"hard_damage\":20.0,\"health\":100.0,\"max_health\":100.0,\"notice\":{\"text\":\"\",\"ttl_ms\":0},\"parry\":{\"warning\":false,\"window_ms\":0},\"seq\":5,\"stamina\":1.5,\"style\":{\"meter\":0.5,\"rank\":\"S\",\"score\":1234},\"t\":\"hud\",\"visible\":true,\"weapon\":{\"alt\":false,\"ammo\":6,\"max_ammo\":6,\"name\":\"Revolver\",\"slot\":1,\"variation\":0}}",
+    "error": "bad_message"
+  },
+  {
+    "name": "hud/hard-damage-range",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"arm\":\"Feedbacker\",\"hard_damage\":-1.0,\"health\":100.0,\"max_health\":100.0,\"notice\":{\"text\":\"\",\"ttl_ms\":0},\"parry\":{\"warning\":false,\"window_ms\":0},\"seq\":5,\"stamina\":0.75,\"style\":{\"meter\":0.5,\"rank\":\"S\",\"score\":1234},\"t\":\"hud\",\"visible\":true,\"weapon\":{\"alt\":false,\"ammo\":6,\"max_ammo\":6,\"name\":\"Revolver\",\"slot\":1,\"variation\":0}}",
+    "error": "bad_message"
   },
   {
     "name": "world/max-y",

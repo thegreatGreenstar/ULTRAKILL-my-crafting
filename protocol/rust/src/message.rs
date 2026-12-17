@@ -355,6 +355,18 @@ pub struct Hud {
     pub visible: bool,
     pub health: f32,
     pub max_health: f32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_some"
+    )]
+    pub stamina: Option<f32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_some"
+    )]
+    pub hard_damage: Option<f32>,
     pub style: HudStyle,
     pub weapon: HudWeapon,
     pub arm: String,
@@ -1092,6 +1104,12 @@ impl Hud {
         check_seq("hud.seq", self.seq)?;
         check_f32("hud.health", self.health, 0.0, 1_000_000.0)?;
         check_f32("hud.max_health", self.max_health, 0.001, 1_000_000.0)?;
+        if let Some(stamina) = self.stamina {
+            check_f32("hud.stamina", stamina, 0.0, 1.0)?;
+        }
+        if let Some(hard_damage) = self.hard_damage {
+            check_f32("hud.hard_damage", hard_damage, 0.0, 1_000_000.0)?;
+        }
         self.style.validate()?;
         self.weapon.validate()?;
         check_string("hud.arm", &self.arm, 0, 16)?;

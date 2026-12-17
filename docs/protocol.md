@@ -363,6 +363,8 @@ Plugin to mod, current V1 HUD values for the Horizon overlay.
 | `visible` | bool | true or false | Whether the overlay should draw |
 | `health` | float | 0 to 1000000 | Current health |
 | `max_health` | float | 0.001 to 1000000 | Maximum health |
+| `stamina` | float | optional, 0 to 1 | Stamina fraction, absent when the plugin cannot report it |
+| `hard_damage` | float | optional, 0 to 1000000 | Health points locked by hard damage, absent when the plugin cannot report it |
 | `style` | object | descriptor below | Style meter state |
 | `weapon` | object | descriptor below | Active weapon state |
 | `arm` | string | 0 to 16 bytes | Active arm name for the overlay |
@@ -403,6 +405,8 @@ The `notice` object:
 | `ttl_ms` | uint32 | 0 to 4294967295 | Remaining display time in milliseconds |
 
 The mod draws the HUD in `gui_render_post` from the latest snapshot and checks `playing()` or the open screen first, as recorded in [docs/design.md](design.md#picture-path-on-horizon). The mod ignores a `hud` whose `seq` is not newer than the last one it accepted. The plugin sends `hud` on change and at least every 250 ms while a world is open and the link is active, with `visible = false` in Steve mode. The plugin never sends chat logs, clipboard text or game file contents in `notice.text`.
+
+`stamina` and `hard_damage` are optional extension fields. A reader that does not know them ignores them, an older plugin leaves them out, and their absence does not change the protocol version. When present they follow the ranges above: `stamina` is the fraction of the stamina resource and `hard_damage` is the health points the player cannot currently heal, so the HUD draws it as the locked part of the health bar.
 
 ## World messages
 
