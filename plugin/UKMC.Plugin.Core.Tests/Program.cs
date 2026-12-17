@@ -70,6 +70,7 @@ internal static class Program
         Run("startup report describes the link", StartupReportDescribesLink);
         Run("startup report never carries a token", StartupReportHasNoSecret);
         Run("startup report rejects bad options", StartupReportRejectsBadOptions);
+        BlockMesherTests.Register(Run);
         FrameTests.Register(Run);
         FocusTests.Register(Run);
         LinkTests.Register(Run);
