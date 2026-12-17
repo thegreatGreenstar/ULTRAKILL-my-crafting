@@ -186,6 +186,14 @@ namespace UKMC.Plugin.BepInEx
             }
 
             string name = path.Substring(path.LastIndexOf('/') + 1);
+
+            // Enum.TryParse reads a digit string as a numeric enum value
+            // ("2" became Enter), so digit keys are named explicitly.
+            if (IsDigits(name))
+            {
+                return Enum.TryParse("Digit" + name, true, out key);
+            }
+
             return Enum.TryParse(name, true, out key);
         }
 
@@ -197,20 +205,108 @@ namespace UKMC.Plugin.BepInEx
                 return false;
             }
 
+            // The path says "leftButton"; the enum member is "Left".
             string name = path.Substring(path.LastIndexOf('/') + 1);
+            const string Suffix = "Button";
+            if (name.EndsWith(Suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                name = name.Substring(0, name.Length - Suffix.Length);
+            }
+
             return Enum.TryParse(name, true, out button);
         }
 
-        private static InputActionAsset FindAsset()
+        private static bool IsDigits(string text)
         {
-            UnityEngine.Object[] objects =
-                Resources.FindObjectsOfTypeAll(typeof(InputActionAsset));
-            if (objects != null && objects.Length > 0)
+            if (text.Length == 0)
             {
-                return objects[0] as InputActionAsset;
+                return false;
             }
 
-            return null;
+            foreach (char c in text)
+            {
+                if (c < '0' || c > '9')
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static InputActionAsset cached;
+
+        /// <summary>
+        /// The asset the game actually uses. Several InputActions instances
+        /// exist in memory (the live one with the player's overrides, plus
+        /// defaults, and InputManager.defaultActions is a default), so the
+        /// live asset is the one whose maps are enabled during play. It is
+        /// cached only once its Movement map is enabled, so a menu-time look
+        /// cannot pin the wrong instance.
+        /// </summary>
+        private static InputActionAsset FindAsset()
+        {
+            if (cached != null)
+            {
+                return cached;
+            }
+
+            UnityEngine.Object[] objects =
+                Resources.FindObjectsOfTypeAll(typeof(InputActionAsset));
+            InputActionAsset best = null;
+            int bestEnabled = -1;
+            bool bestMovement = false;
+            if (objects != null)
+            {
+                foreach (UnityEngine.Object obj in objects)
+                {
+                    if (!(obj is InputActionAsset asset))
+                    {
+                        continue;
+                    }
+
+                    int enabled = 0;
+                    bool movement = false;
+                    foreach (InputActionMap map in asset.actionMaps)
+                    {
+                        if (!map.enabled)
+                        {
+                            continue;
+                        }
+
+                        enabled++;
+                        if (map.name == "Movement")
+                        {
+                            movement = true;
+                        }
+                    }
+
+                    if ((movement && !bestMovement)
+                        || (movement == bestMovement && enabled > bestEnabled))
+                    {
+                        best = asset;
+                        bestEnabled = enabled;
+                        bestMovement = movement;
+                    }
+                }
+            }
+
+            if (best != null && bestMovement)
+            {
+                cached = best;
+            }
+
+            if (best != null)
+            {
+                UkmcPlugin.Log.LogInfo(
+                    "bindings chosen name=" + best.name
+                    + " instance=" + best.GetInstanceID()
+                    + " enabledMaps=" + bestEnabled
+                    + " movement=" + bestMovement
+                    + (bestMovement ? " (cached)" : " (not cached)"));
+            }
+
+            return best;
         }
     }
 }

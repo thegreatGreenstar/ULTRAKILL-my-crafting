@@ -22,6 +22,8 @@ namespace UKMC.Plugin.BepInEx
     internal sealed class UnityInputFeeder : IInputFeeder
     {
         private readonly object gate = new object();
+        private readonly HashSet<string> logged = new HashSet<string>();
+        private ushort lastMask;
         private readonly HashSet<Key> keys = new HashSet<Key>();
         private readonly HashSet<MouseButton> buttons = new HashSet<MouseButton>();
         private Vector2 look;
@@ -163,6 +165,15 @@ namespace UKMC.Plugin.BepInEx
             this.started = false;
         }
 
+        /// <summary>Log a line once per distinct content, for input diagnostics.</summary>
+        private void LogOnce(string line)
+        {
+            if (this.logged.Add(line))
+            {
+                UkmcPlugin.Log.LogInfo(line);
+            }
+        }
+
         private void OnBeforeUpdate()
         {
             if (Cursor.visible != this.pointerVisible)
@@ -197,6 +208,12 @@ namespace UKMC.Plugin.BepInEx
 
             if (this.mouse != null && this.mouse.added)
             {
+                if (mask != this.lastMask)
+                {
+                    this.LogOnce("mouse buttons " + this.lastMask + " -> " + mask);
+                    this.lastMask = mask;
+                }
+
                 InputSystem.QueueStateEvent(this.mouse, new MouseState
                 {
                     position = new Vector2(Screen.width / 2f, Screen.height / 2f),
@@ -228,6 +245,7 @@ namespace UKMC.Plugin.BepInEx
                 case Action.Weapon3: this.AddKey("Weapon", "Nailgun", Key.Digit3); break;
                 case Action.Weapon4: this.AddKey("Weapon", "Railcannon", Key.Digit4); break;
                 case Action.Weapon5: this.AddKey("Weapon", "Rocket Launcher", Key.Digit5); break;
+                case Action.Weapon6: this.AddKey("Weapon", "Spawner Arm", Key.Digit6); break;
                 case Action.Punch: this.AddKey("Fist", "Punch", Key.F); break;
                 case Action.PunchFeedbacker:
                     this.AddKey("Fist", "Punch (Feedbacker)", Key.F);
@@ -254,6 +272,7 @@ namespace UKMC.Plugin.BepInEx
             Key key;
             if (GameBindings.TryKey(map, action, out key))
             {
+                this.LogOnce("press " + map + "/" + action + " -> " + key);
                 this.keys.Add(key);
                 return;
             }
@@ -284,6 +303,7 @@ namespace UKMC.Plugin.BepInEx
             MouseButton button;
             if (GameBindings.TryButton(map, action, out button))
             {
+                this.LogOnce("press " + map + "/" + action + " -> " + button);
                 this.buttons.Add(button);
                 return;
             }

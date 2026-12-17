@@ -129,6 +129,8 @@ pub enum Action {
     Weapon4,
     #[serde(rename = "weapon_5")]
     Weapon5,
+    #[serde(rename = "weapon_6")]
+    Weapon6,
     // Arms and interaction.
     Punch,
     PunchFeedbacker,

@@ -131,44 +131,19 @@ impl Input {
             return;
         }
         state.active = true;
-
-        let actions = state.held.clone();
-        let movement = axes(&actions);
-        let look = [
-            state.look[0].clamp(-3600.0, 3600.0),
-            state.look[1].clamp(-3600.0, 3600.0),
-        ];
-        state.look[0] -= look[0];
-        state.look[1] -= look[1];
-        let wheel = state.wheel;
-        state.wheel = 0;
-        let due = state
-            .last_sent
-            .is_none_or(|sent| sent.elapsed() >= SNAPSHOT_INTERVAL);
-        let changed = actions != state.last_actions
-            || movement != state.last_move
-            || look != [0.0, 0.0]
-            || wheel != 0;
-        if changed || due {
-            state.input_seq += 1;
-            let message = InputMessage {
-                seq: state.input_seq,
-                movement,
-                look,
-                wheel,
-                actions: actions.clone(),
-            };
-            link.outbox().send(Message::Input(message));
-            state.last_actions = actions;
-            state.last_move = movement;
-            state.last_sent = Some(Instant::now());
-        }
+        publish(link, &mut state);
     }
 
     /// Held state from every key, on any screen. The screen hooks also see keys
     /// a menu consumed, so this is the one path that works in and out of the
     /// picture screen.
-    pub fn input_key(&self, host: &dyn ClientHost, event: &InputKeyEvent<'_>, settings: &Settings) {
+    pub fn input_key(
+        &self,
+        host: &dyn ClientHost,
+        event: &InputKeyEvent<'_>,
+        settings: &Settings,
+        link: &Link,
+    ) {
         if !settings.v1() {
             return;
         }
@@ -185,9 +160,17 @@ impl Input {
         if let Some(action) = registered_action(host, event.key) {
             set_held(&mut state.held, action, pressed);
         }
+        if state.active {
+            publish(link, &mut state);
+        }
     }
 
-    pub fn key_mapping_pre(&self, event: &mut KeyMappingPreEvent<'_>, settings: &Settings) -> Flow {
+    pub fn key_mapping_pre(
+        &self,
+        event: &mut KeyMappingPreEvent<'_>,
+        settings: &Settings,
+        link: &Link,
+    ) -> Flow {
         if !settings.v1() {
             return Flow::Continue;
         }
@@ -203,10 +186,16 @@ impl Input {
             // forwarded to ULTRAKILL from `input_key` regardless.
             let mut state = self.state.lock().unwrap();
             set_held(&mut state.held, action, event.pressed);
+            if state.active {
+                publish(link, &mut state);
+            }
             return Flow::Continue;
         }
         let mut state = self.state.lock().unwrap();
         set_held(&mut state.held, action, event.pressed);
+        if state.active {
+            publish(link, &mut state);
+        }
         Flow::Cancel
     }
 
@@ -215,6 +204,7 @@ impl Input {
         host: &mut dyn ClientHost,
         event: &mut MouseButtonPreEvent,
         settings: &Settings,
+        link: &Link,
     ) -> Flow {
         if !settings.v1() {
             return Flow::Continue;
@@ -234,25 +224,44 @@ impl Input {
         };
         let mut state = self.state.lock().unwrap();
         set_held(&mut state.held, action, event.pressed);
+        if state.active {
+            publish(link, &mut state);
+        }
         Flow::Cancel
     }
 
-    pub fn mouse_scrolling(&self, event: &mut MouseScrollingEvent, settings: &Settings) -> Flow {
+    pub fn mouse_scrolling(
+        &self,
+        event: &mut MouseScrollingEvent,
+        settings: &Settings,
+        link: &Link,
+    ) -> Flow {
         if !settings.v1() {
             return Flow::Continue;
         }
         let mut state = self.state.lock().unwrap();
         state.wheel = state.wheel.saturating_add(event.accumulated[1]);
+        if state.active {
+            publish(link, &mut state);
+        }
         Flow::Cancel
     }
 
-    pub fn player_turn(&self, event: &mut PlayerTurnEvent, settings: &Settings) -> Flow {
+    pub fn player_turn(
+        &self,
+        event: &mut PlayerTurnEvent,
+        settings: &Settings,
+        link: &Link,
+    ) -> Flow {
         if !settings.v1() || (event.xo == 0.0 && event.yo == 0.0) {
             return Flow::Continue;
         }
         let mut state = self.state.lock().unwrap();
         state.look[0] += (event.xo as f32) * DEGREES_PER_TURN_UNIT;
         state.look[1] += (event.yo as f32) * DEGREES_PER_TURN_UNIT;
+        if state.active {
+            publish(link, &mut state);
+        }
         // The turn still reaches ULTRAKILL, and the camera keeps turning in the
         // world until it follows V1 (#26).
         Flow::Continue
@@ -309,6 +318,43 @@ impl Input {
         state.wheel_fraction -= steps;
         state.wheel = state.wheel.saturating_add(steps as i32);
         Flow::Cancel
+    }
+}
+
+/// Send the current snapshot when it changed. Called from the tick and from
+/// every input hook, so a press leaves at once instead of waiting for the
+/// next 20 Hz tick.
+fn publish(link: &Link, state: &mut State) {
+    let actions = state.held.clone();
+    let movement = axes(&actions);
+    let look = [
+        state.look[0].clamp(-3600.0, 3600.0),
+        state.look[1].clamp(-3600.0, 3600.0),
+    ];
+    state.look[0] -= look[0];
+    state.look[1] -= look[1];
+    let wheel = state.wheel;
+    state.wheel = 0;
+    let due = state
+        .last_sent
+        .is_none_or(|sent| sent.elapsed() >= SNAPSHOT_INTERVAL);
+    let changed = actions != state.last_actions
+        || movement != state.last_move
+        || look != [0.0, 0.0]
+        || wheel != 0;
+    if changed || due {
+        state.input_seq += 1;
+        let message = InputMessage {
+            seq: state.input_seq,
+            movement,
+            look,
+            wheel,
+            actions: actions.clone(),
+        };
+        link.outbox().send(Message::Input(message));
+        state.last_actions = actions;
+        state.last_move = movement;
+        state.last_sent = Some(Instant::now());
     }
 }
 
@@ -377,8 +423,11 @@ fn action_for(mapping: &str) -> Option<Action> {
         "key.left" => Action::Left,
         "key.right" => Action::Right,
         "key.jump" => Action::Jump,
-        "key.sneak" => Action::Slide,
-        "key.sprint" => Action::Dash,
+        // V1 mode follows ULTRAKILL's layout, not Minecraft's meaning: Shift
+        // is the game's Dodge and Ctrl its Slide, so the physical keys keep
+        // doing what the game binds them to.
+        "key.sneak" => Action::Dash,
+        "key.sprint" => Action::Slide,
         "key.attack" => Action::Fire,
         "key.use" => Action::AltFire,
         "key.swapOffhand" => Action::Parry,
@@ -388,6 +437,7 @@ fn action_for(mapping: &str) -> Option<Action> {
         "key.hotbar.3" => Action::Weapon3,
         "key.hotbar.4" => Action::Weapon4,
         "key.hotbar.5" => Action::Weapon5,
+        "key.hotbar.6" => Action::Weapon6,
         _ => return None,
     })
 }
@@ -440,6 +490,13 @@ mod tests {
         assert!(!cancels_vanilla("key.jump"));
         assert!(cancels_vanilla("key.attack"));
         assert!(cancels_vanilla("key.hotbar.1"));
+    }
+
+    #[test]
+    fn v1_follows_the_ultrakill_key_layout() {
+        // Shift is Dodge and Ctrl is Slide in the game.
+        assert_eq!(action_for("key.sneak"), Some(Action::Dash));
+        assert_eq!(action_for("key.sprint"), Some(Action::Slide));
     }
 
     #[test]
