@@ -21,6 +21,7 @@ All probes are disabled and excluded by default. They are debug-only extras insi
 | Menu overlay | `menu/` | A plugin can inject a UGUI image into the Main Menu's root Canvas | Disabled | Proven 2026-12-15 |
 | Frame mapping | `frame/` | A plugin can capture the gameplay screen and publish it through `/dev/shm` for a native process | Disabled | Proven 2026-12-15 |
 | Link | `link/` | A plugin can handshake with the native link probe, send state and inject input | Disabled | Proven 2026-12-16 |
+| Focus audit | `focus/` | The upstream Win32 window and foreground calls under Proton, and whether they describe the real focus | Disabled | Proven 2026-12-16 |
 
 Read the probe's own README for its exact commands and expected output.
 
@@ -94,3 +95,4 @@ On 2026-12-15, with ULTRAKILL under Proton and BepInEx 5.4.23.5:
 On 2026-12-16, with the native link probe running in Horizon and ULTRAKILL under Proton:
 
 * The link probe completed the version 1 handshake, received `forward`, `weapon_1` and `fire` input, moved V1 and fired the revolver, and sent 59 `state` messages to the mod. The transcripts are in [docs/linux.md](../../docs/linux.md#the-link-proof).
+* The focus probe found the game window as `UnityWndClass`, read `GetForegroundWindow` and restacked the window. Wine reported the game as the foreground window even while the host's active window was the Steam window, so the upstream foreground check cannot decide input ownership on Linux. The transcript is in [docs/linux.md](../../docs/linux.md#input-and-focus).

@@ -50,8 +50,8 @@ A scan of the 0.2.0 plugin sources under `uk/` found only three C# files with Wi
 | File | Windows-bound code | Plan |
 | --- | --- | --- |
 | `uk/src/SharedFrame.cs` | `kernel32.dll` `CreateFileMappingW`, `MapViewOfFile`, `UnmapViewOfFile`, `CloseHandle` for the named mapping `Local\UKPassthroughFrame` (lines 36, 64, 70, 242-256) | Replace the whole class with the project's cross-platform frame transport. It is already isolated and owned by `Layering.cs`. |
-| `uk/src/Window.cs` | `user32.dll` `EnumWindows`, `GetWindowThreadProcessId`, `IsWindowVisible`, `GetClassNameW`, `SetWindowPos` to find `UnityWndClass` and stack the game window at the bottom (lines 67-113) | Test under Wine and Proton. Make the stacking optional, behind config, or replace with a portable focus helper. |
-| `uk/src/InputFeeder.cs` | `user32.dll` `GetForegroundWindow`, `GetWindowThreadProcessId` for `InForeground()` (lines 122-132) | Replace the foreground check with a signal from the Horizon mod or a config switch. The Unity Input System virtual keyboard and mouse in the same file are portable. |
+| `uk/src/Window.cs` | `user32.dll` `EnumWindows`, `GetWindowThreadProcessId`, `IsWindowVisible`, `GetClassNameW`, `SetWindowPos` to find `UnityWndClass` and stack the game window at the bottom (lines 67-113) | Not ported. The probe showed the calls succeed but only order Wine's own windows, which cannot place the game behind a native Wayland Horizon window. Horizon draws the picture, so the game window is never stacked or shown. |
+| `uk/src/InputFeeder.cs` | `user32.dll` `GetForegroundWindow`, `GetWindowThreadProcessId` for `InForeground()` (lines 122-132) | The foreground check is replaced by the mod's `focus` message, with `Input.FocusSource=always` as the config switch. The Unity Input System virtual keyboard and mouse are kept and proven. |
 
 Everything else is neutral C#/.NET, Unity and BepInEx code. Log paths use `Paths.BepInExRootPath`. The link uses `TcpClient` WebSocket in `uk/src/WebSocketClient.cs` and `Link.cs`. The project file has Windows build paths only.
 
@@ -144,6 +144,8 @@ attack fired: Revolver.Click
 
 The plugin found the rendezvous file through `Z:\dev\shm`, both sides negotiated protocol 1, the mod sent `forward`, `weapon_1` and `fire`, and the plugin's virtual Input System devices moved V1 from z=170.85 to z=178.31 at 8.25 blocks/s and produced an actual revolver shot. The mod received 59 `state` messages. This also matches upstream's direction of travel: the Minecraft side owns mode and input, and the ULTRAKILL side reports the camera, as [upstream.md](upstream.md) describes.
 
+The run was repeated with Horizon held as the active window, because the first run left ULTRAKILL active. A KWin script activated Horizon at 17:14:33 and reasserted it on any focus change. It logged no reassertion, and KWin reported `ACTIVE horizon | Horizon` at 17:14:42, while the input script ran from 17:14:36.9 to 17:14:38.9. The plugin reported `focus focused=True playing=True`, the native half sent `forward`, `weapon_1` and `fire`, V1 moved from z=170.849991 to z=174.6119, and the revolver fired. ULTRAKILL did not take the foreground from Horizon during the run.
+
 Limits of the proof:
 
 * It uses the TCP transport. The shared frame mapping and the picture path are not exercised, and issue #21 owns the frame proof.
@@ -158,7 +160,28 @@ The Horizon mod replaces the Fabric half. The render and input constraints are i
 
 ## Input and focus
 
-Upstream switches ULTRAKILL's physical keyboard and mouse off while V1 owns the input, feeds virtual devices through Unity's Input System, and checks whether its own window is in the foreground [UKP-HOW], [UKP]. Under Proton those Win32 window calls still run through Wine. The virtual keyboard and mouse were proven under Proton on 2026-12-16: the game read the injected keys and buttons through Unity's Input System and V1 moved and fired (see [The link proof](#the-link-proof)). The probe does not use the Win32 foreground check, so the physical-device handoff while ULTRAKILL is unfocused is still unverified.
+Upstream switches ULTRAKILL's physical keyboard and mouse off while V1 owns the input, feeds virtual devices through Unity's Input System, and checks whether its own window is in the foreground [UKP-HOW], [UKP]. Under Proton those Win32 window calls still run through Wine. The virtual keyboard and mouse were proven under Proton on 2026-12-16: the game read the injected keys and buttons through Unity's Input System and V1 moved and fired (see [The link proof](#the-link-proof)). The foreground check was audited separately, below.
+
+### The focus audit
+
+On 2026-12-16 `probes/ultrakill-plugin/focus` ran under the same Proton prefix. It repeats the two upstream patterns: the `EnumWindows` search for `UnityWndClass`, `GetForegroundWindow` with `GetWindowThreadProcessId`, and `SetWindowPos(HWND_BOTTOM)`. While it sampled, the desktop's active window was read with `xprop -root _NET_ACTIVE_WINDOW`, and the game window was minimized through a KWin script and restored nine seconds later:
+
+```text
+_NET_ACTIVE_WINDOW(WINDOW): window id # 0x280003f   (Steam, before the minimize)
+2s game=0x200a2 visible=True class=UnityWndClass rect=(0,0)-(3840,2160) foreground=0x200a2 fg_pid=340 fg_class=UnityWndClass InForeground=True
+10s heartbeat game=0x200a2 visible=True class=UnityWndClass rect=(0,0)-(3840,2160) foreground=0x200a2 fg_pid=340 fg_class=UnityWndClass InForeground=True
+stack SetWindowPos(HWND_BOTTOM)=True
+stack after bottom game=0x200a2 visible=True class=UnityWndClass rect=(0,0)-(3840,2160) foreground=0x200a2 fg_pid=340 fg_class=UnityWndClass InForeground=True
+stack SetWindowPos(HWND_TOP,NOACTIVATE)=True
+stack after top game=0x200a2 visible=True class=UnityWndClass rect=(0,0)-(3840,2160) foreground=0x200a2 fg_pid=340 fg_class=UnityWndClass InForeground=True
+_NET_ACTIVE_WINDOW(WINDOW): window id # 0x5600001   (the game, after the restore)
+```
+
+Even with ULTRAKILL minimized and the Steam window active, Wine returned the game window from `GetForegroundWindow`. `InputFeeder.InForeground()` therefore answers true whenever the game has a Wine window, whichever native window owns the desktop focus. It cannot decide who owns input on Linux. `SetWindowPos` returns true and does not change the answer: Win32 orders Wine's own windows, and the native Wayland Horizon window is outside that order.
+
+The shipped plugin makes no Win32 window call. Focus comes from the mod's `focus` message, which the protocol defines and the link proof exercised, and `Input.FocusSource` (`mod` by default, `always` to force input on) is the fallback where the signal is unavailable. The virtual keyboard and mouse stay, with `InputSettings.BackgroundBehavior.IgnoreFocus` so they keep working while Horizon has focus.
+
+The production input loop that consumes the policy is issue #18. Until it lands, the link probe is the runtime evidence that injected input reaches V1 under Proton, and the policy is covered by the plugin core tests rather than by a wired feeder.
 
 ## Packages
 

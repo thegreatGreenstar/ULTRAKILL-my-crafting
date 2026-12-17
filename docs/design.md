@@ -127,13 +127,13 @@ A BepInEx 5 plugin for ULTRAKILL in C# on .NET Framework 4.7.2, same as UKPassth
 
 For Linux, only three plugin files use Win32 calls [UKP]:
 
-* `uk/src/SharedFrame.cs` uses `kernel32.dll` named file mapping `Local\UKPassthroughFrame`. Replace it with our cross-platform frame transport.
-* `uk/src/Window.cs` uses `user32.dll` window enumeration and stacking. Keep it optional and test it under Proton.
-* `uk/src/InputFeeder.cs` uses `user32.dll` for a foreground window check. Replace the check with a signal from the mod or a config switch. Its Unity Input System virtual devices are portable.
+* `uk/src/SharedFrame.cs` uses `kernel32.dll` named file mapping `Local\UKPassthroughFrame`. It is replaced by our cross-platform frame transport.
+* `uk/src/Window.cs` uses `user32.dll` window enumeration and stacking. It is not ported: the Proton probe showed the calls succeed but only order Wine's windows, and Horizon draws the picture, so the game window is never stacked or shown.
+* `uk/src/InputFeeder.cs` uses `user32.dll` for a foreground window check. The check is replaced by the mod's `focus` message, with `Input.FocusSource=always` as the config switch. Its Unity Input System virtual devices are kept.
 
 The rest is neutral C#/.NET plus a `TcpClient` WebSocket link. Details and the local Proton setup are in [docs/linux.md](linux.md).
 
-The plugin lives under `plugin/`. `plugin/UKMC.Plugin` is the BepInEx 5 host on .NET Framework 4.7.2. It owns the config file, Harmony and the Unity lifecycle. `plugin/UKMC.Plugin.Core` is netstandard2.0 and owns the validated settings and the startup report. It has no BepInEx or Unity types, so its tests run without the game. Both reference the shared protocol library under `protocol/csharp`. UKPassthrough's sources are reference only: the link is rewritten against [docs/protocol.md](protocol.md) rather than ported, because upstream's WebSocket JSON link and Win32-bound pieces do not match our version 1 contract.
+The plugin lives under `plugin/`. `plugin/UKMC.Plugin` is the BepInEx 5 host on .NET Framework 4.7.2. It owns the config file, Harmony and the Unity lifecycle. `plugin/UKMC.Plugin.Core` is netstandard2.0 and owns the validated settings, the startup report and the focus policy. It has no BepInEx or Unity types, so its tests run without the game. Both reference the shared protocol library under `protocol/csharp`. UKPassthrough's sources are reference only: the link is rewritten against [docs/protocol.md](protocol.md) rather than ported, because upstream's WebSocket JSON link and Win32-bound pieces do not match our version 1 contract.
 
 ## Transport and protocol
 
@@ -210,11 +210,11 @@ On the plugin side, BepInEx's plugin object is destroyed on a scene load while t
 | 2026-12-16 | Fake peers are Python 3 standard-library scripts under `tools/fake_peers/`, independent of the Rust and C# protocol libraries | Upstream's fake peers are Python [UKP-HOW] and this repository already uses Python for the fixture generator and documentation checks, so the scenarios run in CI without cargo or dotnet. An independent harness cannot hide a bug shared by both halves. Python has no atomic compare-and-swap, so the mailbox word is serialized with an advisory lock: the scenarios prove the state machine and layouts, not the lock-free atomics |
 | 2026-12-16 | The frame sender lives in `UKMC.Plugin.Core`: `FrameSlotWriter` builds and validates a slot, `FrameSegment` maps the mod's file and publishes with an `Interlocked.CompareExchange` on the mailbox word, and `TcpFrameQueue` holds one coalesced kind 3 record | The producer path must be testable without the game or BepInEx, and the protocol library already owns the header types and validation. The plugin opens the existing segment and never creates or resizes it, because the mod owns its lifetime. The compare-and-swap needs a pointer into the mapped view, so unsafe code is confined to `FrameSegment`. On Unix the segment opens with `O_NOFOLLOW` and maps with `MADV_DONTDUMP` and a best-effort `mlock`; owner, mode and `dev`/`ino` identity stay with the link layer and the mod, which exchange the mapping identity, because the BepInEx host sees the file through Wine |
 | 2026-12-16 | Where a behaviour matches upstream, match it at least and aim to beat it. Parity is judged against the whole ultrakill-minecraft project, both its ULTRAKILL plugin and its Minecraft mod, not the plugin alone | Upstream is the main thing this project derives from. Behaviour that deliberately differs stays free to differ, so this is not a rule for 1:1 parity |
+| 2026-12-16 | The plugin makes no Win32 window call: focus comes from the mod's `focus` message, `Input.FocusSource=always` is the fallback, and `Window.cs` stacking is not ported | Under Proton `GetForegroundWindow` kept returning the game window while another desktop window was active, so upstream's foreground check cannot own input on Linux. Win32 stacking only orders Wine's windows and cannot place the game behind a native Wayland Horizon window, which draws the picture anyway. The probe evidence is in [linux.md](linux.md#input-and-focus) |
 
 ## Open questions
 
 * Frame size route: 1024x576 upscaled, downscale before upload, or tiles. See the options in [Picture path on Horizon](#picture-path-on-horizon).
 * How does the mod give ULTRAKILL full mouse and keyboard control in-world without losing Escape and inventory access? Register mod key mappings and test the cancel hooks.
-* Do the plugin's `Window.cs` and `InputFeeder.cs` Win32 calls work under Proton, or do they need replacement?
 * What default units-per-block value should the plugin ship, and is it exposed as a setting? The wire carries canonical world blocks and the plugin converts with its own configured value, as fixed in [docs/protocol.md](protocol.md). Upstream has a `UnitsPerBlock` setting [UKP-HOW].
 * How is the mod packaged and published to the Horizon registry [HORIZON-MOD]?

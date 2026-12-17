@@ -94,7 +94,7 @@ In the 0.2.0 plugin only three C# files call Win32: `SharedFrame.cs` (kernel32 n
 
 * Fabric mod and Java mixins: replaced by a native Horizon Rust mod and Horizon hooks.
 * Win32 named shared memory and Java FFM mapping: replaced by a cross-platform frame transport.
-* Plugin `Window.cs` and `InputFeeder.cs` Win32 calls: made optional or replaced where Proton needs it.
+* Plugin `Window.cs` and `InputFeeder.cs` Win32 calls: not ported. The foreground check is replaced by the mod's `focus` message, and the window stacking is dropped because Horizon draws the picture. The Proton evidence is in [docs/linux.md](linux.md#input-and-focus).
 * Warp-on-mismatch link protocol behaviour: ours refuses mismatched halves for the whole link.
 * The both-in-one-Wine-prefix workaround from issue 49: not needed, because Horizon runs native on Linux [UKP-49].
 * Hard-coded Minecraft 26.3 Fabric build files: replaced by `horizon-mod.toml`, `Cargo.toml` and the Horizon manifest.

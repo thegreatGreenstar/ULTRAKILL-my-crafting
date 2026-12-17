@@ -1,0 +1,35 @@
+<!-- SPDX-License-Identifier: MIT -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>UKMC.Focus</AssemblyName>
+    <RootNamespace>UKMC.Focus</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <UltrakillDir Condition="'$(UltrakillDir)' == ''">$(ULTRAKILL_DIR)</UltrakillDir>
+    <ProfileDir Condition="'$(ProfileDir)' == ''">$(UKMC_PROFILE_DIR)</ProfileDir>
+    <ManagedDir>$(UltrakillDir)/ULTRAKILL_Data/Managed</ManagedDir>
+    <BepInExCore>$(ProfileDir)/BepInEx/core</BepInExCore>
+  </PropertyGroup>
+
+  <Target Name="CheckGamePaths" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(UltrakillDir)' == ''" Text="Set ULTRAKILL_DIR to the ULTRAKILL install directory." />
+    <Error Condition="'$(ProfileDir)' == ''" Text="Set UKMC_PROFILE_DIR to the r2modman profile directory that holds BepInEx." />
+  </Target>
+
+  <ItemGroup>
+    <Reference Include="BepInEx">
+      <HintPath>$(BepInExCore)/BepInEx.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine">
+      <HintPath>$(ManagedDir)/UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(ManagedDir)/UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>
