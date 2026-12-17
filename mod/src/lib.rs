@@ -13,6 +13,7 @@ mod link;
 mod picture;
 mod puppet;
 mod settings;
+mod world;
 
 use std::sync::{Arc, Mutex};
 
@@ -20,11 +21,12 @@ use hud::Overlay;
 use input::Input;
 use link::{Link, LinkConfig, LinkStatus, TARGET};
 use mod_api::{
-    ClientHost, ClientSetupEvent, ClientStoppingEvent, ClientTickPostEvent, Flow,
-    GuiRenderPostEvent, Hooks, InputKeyEvent, KeyAction, KeyMappingPreEvent, KeyRegistration,
-    MouseButtonPreEvent, MouseScrollingEvent, MovementInputEvent, PlayerTurnEvent, Registrar,
-    RegistrationContext, RenderHandEvent, ScreenKeyPressedPreEvent, ScreenMouseScrolledPreEvent,
-    ScreenRenderPostEvent, ServerHost, ServerTickEvent, Text,
+    BlockChangedEvent, CameraPoseEvent, ClientHost, ClientSetupEvent, ClientStoppingEvent,
+    ClientTickPostEvent, ComputeFovEvent, Flow, GuiRenderPostEvent, Hooks, InputKeyEvent,
+    KeyAction, KeyMappingPreEvent, KeyRegistration, LevelHost, MouseButtonPreEvent,
+    MouseScrollingEvent, MovementInputEvent, PlayerTurnEvent, Registrar, RegistrationContext,
+    RenderHandEvent, ScreenKeyPressedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
+    ServerHost, ServerTickEvent, Text,
 };
 use picture::Picture;
 use puppet::Puppet;
@@ -41,6 +43,7 @@ struct Mod {
     hud: Overlay,
     input: Input,
     puppet: Puppet,
+    streamer: world::Streamer,
     settings: Arc<Settings>,
     last_status: Mutex<Option<LinkStatus>>,
     last_mode: Mutex<Option<bool>>,
@@ -104,6 +107,7 @@ impl Hooks for Mod {
     fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
         self.settings.tick(host);
         self.sync_world(host);
+        self.streamer.client_tick(host, &self.link);
         self.sync_mode();
         self.link.outbox().set_focus(Focus {
             focused: host.window_focused(),
@@ -125,6 +129,12 @@ impl Hooks for Mod {
 
     fn server_tick(&self, host: &mut dyn ServerHost, _: &mut ServerTickEvent) {
         self.puppet.server_tick(host, &self.link, &self.settings);
+        self.streamer.server_tick(host, &self.link);
+    }
+
+    /// A committed block change: resend its section on the next server tick.
+    fn block_changed(&self, _level: &dyn LevelHost, event: &mut BlockChangedEvent) {
+        self.streamer.block_changed(event.pos);
     }
 
     fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
@@ -166,6 +176,16 @@ impl Hooks for Mod {
 
     fn player_turn(&self, _host: &dyn ClientHost, event: &mut PlayerTurnEvent) -> Flow {
         self.input.player_turn(event, &self.settings, &self.link)
+    }
+
+    /// V1 owns the view, so the Minecraft camera is placed from its pose.
+    fn camera_pose(&self, _host: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
+        self.puppet.camera_pose(event, &self.link, &self.settings);
+    }
+
+    /// The view's field of view is V1's too.
+    fn compute_fov(&self, _host: &dyn ClientHost, event: &mut ComputeFovEvent) {
+        self.puppet.compute_fov(event, &self.link, &self.settings);
     }
 
     fn movement_input(&self, _host: &dyn ClientHost, event: &mut MovementInputEvent) {
@@ -287,6 +307,7 @@ impl Mod {
                 world.id = world.next_id;
                 world.dimension = dimension.clone();
                 world.open = true;
+                self.streamer.open_world(world.id, &dimension);
                 self.link.outbox().send(Message::World(World {
                     id: world.id,
                     dimension,
@@ -299,6 +320,7 @@ impl Mod {
                 self.link.shared().set_world(world.id);
             }
         } else if world.open {
+            self.streamer.close_world();
             self.link
                 .outbox()
                 .send(Message::WorldClose(WorldClose { id: world.id }));

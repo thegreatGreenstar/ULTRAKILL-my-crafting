@@ -19,10 +19,11 @@ use mod_api::*;
 use crate::link::{Link, LinkStatus};
 use crate::settings::Settings;
 
-/// Hotfix switch: while false, Minecraft keeps authority over the player's
-/// body and V1 moves freely in ULTRAKILL. The puppet returns once the two
-/// worlds share a mapping and collision (#26, #63).
-const DRIVE: bool = false;
+/// Drive switch: while true, V1's pose moves the Minecraft player, so
+/// ULTRAKILL's movement tech (slides, wall jumps, slams) carries over. The
+/// block world streams Minecraft's collision into ULTRAKILL (#63), and the
+/// puppet anchor keeps the two positions paired (#26).
+const DRIVE: bool = true;
 
 #[derive(Default)]
 pub struct Puppet {
@@ -32,10 +33,22 @@ pub struct Puppet {
 }
 
 impl Puppet {
+    /// Whether V1 currently drives the player: V1 mode, a live link and a
+    /// fresh pose. The view is only mirrored while this holds.
+    pub fn driving(link: &Link, settings: &Settings) -> bool {
+        Self::pose(link, settings).is_some()
+    }
+
     /// The newest V1 pose while the puppet should drive, or None.
     fn pose(link: &Link, settings: &Settings) -> Option<ukmc_protocol::message::State> {
         let snapshot = link.shared().snapshot();
         if !settings.v1() || !matches!(snapshot.status, LinkStatus::Connected { .. }) {
+            return None;
+        }
+        // The Minecraft-camera test mode leaves the body to Minecraft, so
+        // the puppet must not pin or freeze it; the plugin snaps V1 to the
+        // player's rotation instead.
+        if settings.camera_from_minecraft() {
             return None;
         }
         // The plugin stops sending a pose in menus or on pause, so an old
@@ -60,6 +73,39 @@ impl Puppet {
         };
         host.set_local_player_velocity([0.0, 0.0, 0.0]);
         host.set_local_player_on_ground(pose.on_ground);
+    }
+
+    /// Mirror V1's view onto the Minecraft camera every frame. Runs in the
+    /// `camera_pose` hook, after vanilla placed the camera.
+    pub fn camera_pose(&self, event: &mut CameraPoseEvent<'_>, link: &Link, settings: &Settings) {
+        if settings.camera_from_minecraft() {
+            // Test mode: the Minecraft camera is the master and is left alone.
+            return;
+        }
+        let Some(pose) = Self::pose(link, settings) else {
+            return;
+        };
+        // The wire already speaks Minecraft's convention (yaw and pitch in
+        // degrees, x mirrored), so the pose copies straight in. Pitch stops
+        // just shy of vertical, where Minecraft's camera flips.
+        // Only the direction is mirrored. The camera position stays the
+        // player's own eye, which is already at V1 plus the puppet origin:
+        // V1's absolute ULTRAKILL position must not move Minecraft's view.
+        event.yaw = pose.rot[0];
+        event.pitch = pose.rot[1].clamp(-89.9, 89.9);
+    }
+
+    /// Draw with V1's field of view while V1 drives. Runs in `compute_fov`.
+    pub fn compute_fov(&self, event: &mut ComputeFovEvent, link: &Link, settings: &Settings) {
+        if settings.camera_from_minecraft() {
+            return;
+        }
+        let Some(pose) = Self::pose(link, settings) else {
+            return;
+        };
+        if pose.fov.is_finite() && (1.0..=179.0).contains(&pose.fov) {
+            event.degrees = pose.fov;
+        }
     }
 
     /// Move the authoritative player onto V1 and keep its own physics off.
@@ -115,9 +161,17 @@ impl Puppet {
             pose.feet[1] + offset[1],
             pose.feet[2] + offset[2],
         ];
-        // Position only: the player keeps its own rotation, because V1's view
-        // does not turn from our look deltas yet.
-        let moved = backend.entity_teleport_to(player.entity(), target, None);
+        // Mirror V1's view: in first person the Minecraft camera is the
+        // player's rotation, so copying yaw and pitch makes the camera V1's.
+        // The wire's yaw and pitch are already in Minecraft's convention.
+        // In the Minecraft-camera test mode the player's rotation is the
+        // master, so the body keeps it.
+        let rotation = if settings.camera_from_minecraft() {
+            None
+        } else {
+            Some([pose.rot[0], pose.rot[1]])
+        };
+        let moved = backend.entity_teleport_to(player.entity(), target, rotation);
         if moved {
             backend.entity_set_velocity(player.entity(), [0.0, 0.0, 0.0]);
         }

@@ -195,7 +195,10 @@ namespace UKMC.Plugin.BepInEx
                     mask |= (ushort)(1 << (int)button);
                 }
 
-                delta = this.look;
+                // Minecraft reports pitch positive-down, Unity's mouse axis
+                // is up-positive, so the vertical delta is negated once here,
+                // as upstream's feeder does.
+                delta = new Vector2(this.look.x, -this.look.y);
                 this.look = Vector2.zero;
                 scroll = this.wheel;
                 this.wheel = 0;

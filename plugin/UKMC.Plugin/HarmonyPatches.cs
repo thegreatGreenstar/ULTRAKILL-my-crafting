@@ -20,4 +20,16 @@ namespace UKMC.Plugin.BepInEx
             UkmcPlugin.Frame();
         }
     }
+
+    /// <summary>
+    /// Postfix on the camera's own late update, so a camera the Minecraft
+    /// side owns is applied after the game has placed it, not before.
+    /// </summary>
+    internal static class CameraLateUpdatePatch
+    {
+        internal static void Postfix()
+        {
+            UkmcPlugin.FollowCamera();
+        }
+    }
 }
