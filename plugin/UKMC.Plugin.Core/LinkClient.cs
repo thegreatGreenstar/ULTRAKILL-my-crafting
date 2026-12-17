@@ -260,6 +260,21 @@ namespace UKMC.Plugin
             }
         }
 
+        /// <summary>
+        /// The negotiated frame limits, or null before the handshake.
+        /// The capture path sizes its texture from these.
+        /// </summary>
+        public FrameLimits FrameLimits
+        {
+            get
+            {
+                lock (this.frameGate)
+                {
+                    return this.frames != null ? this.frames.Limits : null;
+                }
+            }
+        }
+
         public void Dispose()
         {
             if (this.disposed)

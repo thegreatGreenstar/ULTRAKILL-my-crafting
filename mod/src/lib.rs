@@ -22,7 +22,7 @@ use mod_api::{
     ClientHost, ClientSetupEvent, ClientStoppingEvent, ClientTickPostEvent, Flow,
     GuiRenderPostEvent, Hooks, InputKeyEvent, KeyAction, KeyMappingPreEvent, KeyRegistration,
     MouseButtonPreEvent, MouseScrollingEvent, MovementInputEvent, PlayerTurnEvent, Registrar,
-    RegistrationContext, ScreenKeyPressedPreEvent, ScreenMouseScrolledPreEvent,
+    RegistrationContext, RenderHandEvent, ScreenKeyPressedPreEvent, ScreenMouseScrolledPreEvent,
     ScreenRenderPostEvent, Text,
 };
 use picture::Picture;
@@ -84,7 +84,7 @@ impl Hooks for Mod {
         self.sync_mode();
         self.link.outbox().set_focus(Focus {
             focused: host.window_focused(),
-            playing: host.playing(),
+            playing: input::play_surface(host.playing(), host.mod_screen() == Some(MOD_ID)),
         });
         self.report_status(host);
         self.fallback_after_switch(host);
@@ -140,6 +140,16 @@ impl Hooks for Mod {
         self.input.movement_input(event, &self.settings);
     }
 
+    /// V1 mode draws V1's own weapon and arms, so Steve's first-person hand and
+    /// held item are hidden, as upstream hides them.
+    fn render_hand(&self, _host: &dyn ClientHost, _event: &mut RenderHandEvent<'_, '_>) -> Flow {
+        if self.settings.v1() {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
     fn screen_key_pressed_pre(
         &self,
         host: &dyn ClientHost,
@@ -169,6 +179,11 @@ impl Hooks for Mod {
     }
 
     fn gui_render_post(&self, host: &dyn ClientHost, event: &mut GuiRenderPostEvent<'_>) {
+        if event.gui_hidden {
+            return;
+        }
+
+        self.picture.draw_overlay(host, event.batch, &self.settings);
         if !self.settings.hud() {
             return;
         }

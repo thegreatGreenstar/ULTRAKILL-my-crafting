@@ -7,6 +7,7 @@
 * [Our Linux approach](#our-linux-approach)
 * [The ULTRAKILL plugin](#the-ultrakill-plugin)
 * [The link proof](#the-link-proof)
+* [The integrated smoke test](#the-integrated-smoke-test)
 * [The Horizon side](#the-horizon-side)
 * [Input and focus](#input-and-focus)
 * [Packages](#packages)
@@ -153,6 +154,26 @@ Limits of the proof:
 * The pose conversion uses two Unity units per block and a provisional rotation convention. The proof shows the messages flow, not that the coordinate mapping is final.
 * The plugin makes its virtual devices current, which suppresses the physical mouse's look while it runs. Upstream only does that while ULTRAKILL is unfocused, and the shipped plugin should follow that rule.
 * Steam launches were flaky during the session. ULTRAKILL once stalled in Bootstrap with a saved 1x1 resolution, which was corrected to 1920x1080 in the prefix registry. The transcript above comes from a launch after that correction.
+
+## The integrated smoke test
+
+On 2026-12-17 the whole stack ran on the development machine: the native Horizon mod from `main` in the launcher-selected Horizon 7ec3f5b instance, and the BepInEx plugin under Proton with ULTRAKILL in `uk_construct`. The link completed the version 1 handshake. The shared mapping was refused with `mapping_mismatch` (issue #54), so the session used the TCP frame fallback.
+
+Checks and what they showed:
+
+* **V1 mode (F7).** The Minecraft world stayed visible, with V1's HUD and the held weapon and arms captured from ULTRAKILL's `AlwaysOnTop` layer drawn over it.
+* **Movement.** Holding W moved the Minecraft player from z=-6.65 to z=-2.34 in one second.
+* **Look.** A 200 pixel mouse move turned the camera by 30 degrees.
+* **Weapon switch.** Keys 2 and 3 changed the ULTRAKILL weapon, and the HUD name changed from Alternative Revolver to the shotgun and then the nailgun.
+* **Back to Steve.** F7 logged `switch seq=2 requested=steve applied=steve ok=True`, and the V1 HUD disappeared.
+
+Known gaps, each filed:
+
+* The picture carries no ULTRAKILL world effects such as nails, dash or slam trails, and it lags the game ([#55](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/55)).
+* The Minecraft world does not follow V1's ULTRAKILL movement, and ULTRAKILL weapons do not affect the Minecraft world yet ([#26](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/26), [#27](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/27), [#29](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/29), [#31](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/31)).
+* The shared mapping identity cannot match across the Proton boundary ([#54](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/54)).
+
+The run also found two defects that this change fixes: the mod reported `playing=false` while the V1 picture screen was open, which made the plugin drop V1 input, and the weapon name was not clipped to its HUD panel.
 
 ## The Horizon side
 

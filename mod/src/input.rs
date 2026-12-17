@@ -75,9 +75,7 @@ impl Input {
         let our_screen = host.mod_screen() == Some(MOD_ID);
         let other_screen = host.current_screen().is_some() && !our_screen;
         let focused = host.window_focused();
-        // A mod screen puts `playing()` false, but the picture screen is the
-        // V1 play surface, so it counts as playing.
-        let playing = host.playing() || our_screen;
+        let playing = play_surface(host.playing(), our_screen);
         let active = v1 && playing && focused && !other_screen;
 
         let mut state = self.state.lock().unwrap();
@@ -195,6 +193,13 @@ impl Input {
         let Some(action) = action_for(event.mapping) else {
             return Flow::Continue;
         };
+        if !cancels_vanilla(event.mapping) {
+            // Movement still moves the player in the world; the action is
+            // forwarded to ULTRAKILL from `input_key` regardless.
+            let mut state = self.state.lock().unwrap();
+            set_held(&mut state.held, action, event.pressed);
+            return Flow::Continue;
+        }
         let mut state = self.state.lock().unwrap();
         set_held(&mut state.held, action, event.pressed);
         Flow::Cancel
@@ -243,18 +248,15 @@ impl Input {
         let mut state = self.state.lock().unwrap();
         state.look[0] += (event.xo as f32) * DEGREES_PER_TURN_UNIT;
         state.look[1] += (event.yo as f32) * DEGREES_PER_TURN_UNIT;
-        Flow::Cancel
+        // The turn still reaches ULTRAKILL, and the camera keeps turning in the
+        // world until it follows V1 (#26).
+        Flow::Continue
     }
 
-    pub fn movement_input(&self, event: &mut MovementInputEvent, settings: &Settings) {
-        if !settings.v1() {
-            return;
-        }
-        event.forward = 0.0;
-        event.strafe = 0.0;
-        event.jump = false;
-        event.sneak = false;
-        event.sprint = false;
+    pub fn movement_input(&self, _event: &mut MovementInputEvent, _settings: &Settings) {
+        // Movement stays vanilla in V1 mode: the player walks the Minecraft
+        // world while the same actions go to ULTRAKILL. A V1-following camera
+        // replaces this when the world mapping lands (#26).
     }
 
     /// Escape leaves V1 (so the pause menu is reachable), and the inventory key
@@ -322,6 +324,29 @@ fn refresh_bindings(host: &dyn ClientHost, state: &mut State) {
     state.id_key = id_key;
 }
 
+/// A mod screen puts `playing()` false, but the picture screen is the V1 play
+/// surface, so it counts as playing. The plugin gates V1 input on the same flag
+/// reported in the focus message, so both callers share this rule.
+pub(crate) fn play_surface(playing: bool, our_screen: bool) -> bool {
+    playing || our_screen
+}
+
+/// Whether V1 mode takes the key away from vanilla. Movement keys stay with
+/// the player so the world remains walkable; combat and weapon keys go to
+/// ULTRAKILL only.
+fn cancels_vanilla(mapping: &str) -> bool {
+    !matches!(
+        mapping,
+        "key.forward"
+            | "key.back"
+            | "key.left"
+            | "key.right"
+            | "key.jump"
+            | "key.sneak"
+            | "key.sprint"
+    )
+}
+
 fn action_for(mapping: &str) -> Option<Action> {
     Some(match mapping {
         "key.forward" => Action::Forward,
@@ -384,6 +409,24 @@ mod tests {
         assert_eq!(axes(&[Action::Forward, Action::Back]), [0.0, 0.0]);
         assert_eq!(axes(&[Action::Right, Action::Left]), [0.0, 0.0]);
         assert_eq!(axes(&[Action::Right]), [1.0, 0.0]);
+    }
+
+    #[test]
+    fn movement_keys_stay_with_vanilla() {
+        assert!(!cancels_vanilla("key.forward"));
+        assert!(!cancels_vanilla("key.jump"));
+        assert!(cancels_vanilla("key.attack"));
+        assert!(cancels_vanilla("key.hotbar.1"));
+    }
+
+    #[test]
+    fn the_picture_screen_counts_as_playing() {
+        // The world is the play surface.
+        assert!(play_surface(true, false));
+        // A mod screen reports playing() false, but ours is where V1 is played.
+        assert!(play_surface(false, true));
+        // A vanilla screen or the title screen is not.
+        assert!(!play_surface(false, false));
     }
 
     #[test]

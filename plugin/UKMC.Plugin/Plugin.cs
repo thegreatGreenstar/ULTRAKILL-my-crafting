@@ -140,6 +140,7 @@ namespace UKMC.Plugin.BepInEx
             }
 
             feeder.EnsureStarted();
+            UnityFrameSource.Ensure(link);
             link.Tick();
         }
 
