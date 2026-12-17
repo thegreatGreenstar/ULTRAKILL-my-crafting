@@ -22,6 +22,8 @@ namespace UKMC.Plugin.BepInEx
     internal sealed class UnityInputFeeder : IInputFeeder
     {
         private readonly object gate = new object();
+        private readonly HashSet<string> logged = new HashSet<string>();
+        private ushort lastMask;
         private readonly HashSet<Key> keys = new HashSet<Key>();
         private readonly HashSet<MouseButton> buttons = new HashSet<MouseButton>();
         private Vector2 look;
@@ -61,6 +63,7 @@ namespace UKMC.Plugin.BepInEx
                 mouse.MakeCurrent();
                 InputSystem.onBeforeUpdate += this.OnBeforeUpdate;
                 started = true;
+                GameBindings.LogOnce();
                 UkmcPlugin.Log.LogInfo("input feeder ready: virtual keyboard and mouse added");
                 return true;
             }
@@ -162,6 +165,15 @@ namespace UKMC.Plugin.BepInEx
             this.started = false;
         }
 
+        /// <summary>Log a line once per distinct content, for input diagnostics.</summary>
+        private void LogOnce(string line)
+        {
+            if (this.logged.Add(line))
+            {
+                UkmcPlugin.Log.LogInfo(line);
+            }
+        }
+
         private void OnBeforeUpdate()
         {
             if (Cursor.visible != this.pointerVisible)
@@ -196,6 +208,12 @@ namespace UKMC.Plugin.BepInEx
 
             if (this.mouse != null && this.mouse.added)
             {
+                if (mask != this.lastMask)
+                {
+                    this.LogOnce("mouse buttons " + this.lastMask + " -> " + mask);
+                    this.lastMask = mask;
+                }
+
                 InputSystem.QueueStateEvent(this.mouse, new MouseState
                 {
                     position = new Vector2(Screen.width / 2f, Screen.height / 2f),
@@ -210,30 +228,89 @@ namespace UKMC.Plugin.BepInEx
         {
             switch (action)
             {
-                case Action.Forward: this.keys.Add(Key.W); break;
-                case Action.Back: this.keys.Add(Key.S); break;
-                case Action.Left: this.keys.Add(Key.A); break;
-                case Action.Right: this.keys.Add(Key.D); break;
-                case Action.Jump: this.keys.Add(Key.Space); break;
-                case Action.Dash: this.keys.Add(Key.LeftShift); break;
-                case Action.Slide: this.keys.Add(Key.LeftCtrl); break;
-                case Action.Slam: this.keys.Add(Key.LeftCtrl); break;
-                case Action.Fire: this.buttons.Add(MouseButton.Left); break;
-                case Action.AltFire: this.buttons.Add(MouseButton.Right); break;
-                case Action.WeaponNext: this.keys.Add(Key.E); break;
-                case Action.WeaponPrev: this.keys.Add(Key.Q); break;
-                case Action.Weapon1: this.keys.Add(Key.Digit1); break;
-                case Action.Weapon2: this.keys.Add(Key.Digit2); break;
-                case Action.Weapon3: this.keys.Add(Key.Digit3); break;
-                case Action.Weapon4: this.keys.Add(Key.Digit4); break;
-                case Action.Weapon5: this.keys.Add(Key.Digit5); break;
-                case Action.Punch: this.keys.Add(Key.F); break;
-                case Action.Hook: this.buttons.Add(MouseButton.Middle); break;
-                case Action.Parry: this.keys.Add(Key.F); break;
+                case Action.Forward: this.AddMove("up", Key.W); break;
+                case Action.Back: this.AddMove("down", Key.S); break;
+                case Action.Left: this.AddMove("left", Key.A); break;
+                case Action.Right: this.AddMove("right", Key.D); break;
+                case Action.Jump: this.AddKey("Movement", "Jump", Key.Space); break;
+                case Action.Dash: this.AddKey("Movement", "Dodge", Key.LeftShift); break;
+                case Action.Slide: this.AddKey("Movement", "Slide", Key.LeftCtrl); break;
+                case Action.Slam: this.AddKey("Movement", "Slide", Key.LeftCtrl); break;
+                case Action.Fire: this.AddButton("Weapon", "Primary Fire", MouseButton.Left); break;
+                case Action.AltFire: this.AddButton("Weapon", "Secondary Fire", MouseButton.Right); break;
+                case Action.WeaponNext: this.AddKey("Weapon", "Next Variation", Key.E); break;
+                case Action.WeaponPrev: this.AddKey("Weapon", "Previous Variation", Key.Q); break;
+                case Action.Weapon1: this.AddKey("Weapon", "Revolver", Key.Digit1); break;
+                case Action.Weapon2: this.AddKey("Weapon", "Shotgun", Key.Digit2); break;
+                case Action.Weapon3: this.AddKey("Weapon", "Nailgun", Key.Digit3); break;
+                case Action.Weapon4: this.AddKey("Weapon", "Railcannon", Key.Digit4); break;
+                case Action.Weapon5: this.AddKey("Weapon", "Rocket Launcher", Key.Digit5); break;
+                case Action.Weapon6: this.AddKey("Weapon", "Spawner Arm", Key.Digit6); break;
+                case Action.Punch: this.AddKey("Fist", "Punch", Key.F); break;
+                case Action.PunchFeedbacker:
+                    this.AddKey("Fist", "Punch (Feedbacker)", Key.F);
+                    break;
+                case Action.PunchKnuckleblaster:
+                    this.AddKey("Fist", "Punch (Knuckleblaster)", Key.G);
+                    break;
+                case Action.ArmNext: this.AddKey("Fist", "Change Fist", Key.G); break;
+                case Action.Hook: this.AddKey("Fist", "Hook", Key.R); break;
+                case Action.Parry: this.AddKey("Fist", "Punch", Key.F); break;
                 case Action.Interact: this.keys.Add(Key.E); break;
                 default:
                     UkmcPlugin.Log.LogWarning("unknown action " + action);
                     break;
+            }
+        }
+
+        /// <summary>
+        /// Press the game's own binding. When the binding asset exists but the
+        /// action is unbound, nothing is pressed instead of a guessed key.
+        /// </summary>
+        private void AddKey(string map, string action, Key fallback)
+        {
+            Key key;
+            if (GameBindings.TryKey(map, action, out key))
+            {
+                this.LogOnce("press " + map + "/" + action + " -> " + key);
+                this.keys.Add(key);
+                return;
+            }
+
+            if (!GameBindings.Available)
+            {
+                this.keys.Add(fallback);
+            }
+        }
+
+        private void AddMove(string part, Key fallback)
+        {
+            Key key;
+            if (GameBindings.TryMove(part, out key))
+            {
+                this.keys.Add(key);
+                return;
+            }
+
+            if (!GameBindings.Available)
+            {
+                this.keys.Add(fallback);
+            }
+        }
+
+        private void AddButton(string map, string action, MouseButton fallback)
+        {
+            MouseButton button;
+            if (GameBindings.TryButton(map, action, out button))
+            {
+                this.LogOnce("press " + map + "/" + action + " -> " + button);
+                this.buttons.Add(button);
+                return;
+            }
+
+            if (!GameBindings.Available)
+            {
+                this.buttons.Add(fallback);
             }
         }
     }

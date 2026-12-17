@@ -65,6 +65,26 @@ impl Hooks for Mod {
                 .label("Open settings")
                 .category("ULTRAKILL-my-crafting"),
         );
+        registrar.register_key_mapping(
+            KeyRegistration::new("whiplash", "key.keyboard.r")
+                .label("Whiplash")
+                .category("ULTRAKILL-my-crafting"),
+        );
+        registrar.register_key_mapping(
+            KeyRegistration::new("punch_feedbacker", "key.keyboard.f")
+                .label("Punch (Feedbacker)")
+                .category("ULTRAKILL-my-crafting"),
+        );
+        registrar.register_key_mapping(
+            KeyRegistration::new("punch_knuckleblaster", "key.keyboard.g")
+                .label("Punch (Knuckleblaster)")
+                .category("ULTRAKILL-my-crafting"),
+        );
+        registrar.register_key_mapping(
+            KeyRegistration::new("arm_next", "key.keyboard.v")
+                .label("Change arm")
+                .category("ULTRAKILL-my-crafting"),
+        );
     }
 
     fn client_setup(&self, _host: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
@@ -113,7 +133,8 @@ impl Hooks for Mod {
                 _ => {}
             }
         }
-        self.input.input_key(event, &self.settings);
+        self.input
+            .input_key(host, event, &self.settings, &self.link);
     }
 
     fn key_mapping_pre(
@@ -121,19 +142,22 @@ impl Hooks for Mod {
         _host: &mut dyn ClientHost,
         event: &mut KeyMappingPreEvent<'_>,
     ) -> Flow {
-        self.input.key_mapping_pre(event, &self.settings)
+        self.input
+            .key_mapping_pre(event, &self.settings, &self.link)
     }
 
     fn mouse_button_pre(&self, host: &mut dyn ClientHost, event: &mut MouseButtonPreEvent) -> Flow {
-        self.input.mouse_button_pre(host, event, &self.settings)
+        self.input
+            .mouse_button_pre(host, event, &self.settings, &self.link)
     }
 
     fn mouse_scrolling(&self, _host: &mut dyn ClientHost, event: &mut MouseScrollingEvent) -> Flow {
-        self.input.mouse_scrolling(event, &self.settings)
+        self.input
+            .mouse_scrolling(event, &self.settings, &self.link)
     }
 
     fn player_turn(&self, _host: &dyn ClientHost, event: &mut PlayerTurnEvent) -> Flow {
-        self.input.player_turn(event, &self.settings)
+        self.input.player_turn(event, &self.settings, &self.link)
     }
 
     fn movement_input(&self, _host: &dyn ClientHost, event: &mut MovementInputEvent) {

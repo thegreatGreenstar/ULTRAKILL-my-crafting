@@ -72,8 +72,12 @@ namespace UKMC.Protocol
         Weapon3,
         Weapon4,
         Weapon5,
+        Weapon6,
         // Arms and interaction.
         Punch,
+        PunchFeedbacker,
+        PunchKnuckleblaster,
+        ArmNext,
         Hook,
         Parry,
         Interact,
@@ -241,7 +245,11 @@ namespace UKMC.Protocol
                 case Action.Weapon3: return "weapon_3";
                 case Action.Weapon4: return "weapon_4";
                 case Action.Weapon5: return "weapon_5";
+                case Action.Weapon6: return "weapon_6";
                 case Action.Punch: return "punch";
+                case Action.PunchFeedbacker: return "punch_feedbacker";
+                case Action.PunchKnuckleblaster: return "punch_knuckleblaster";
+                case Action.ArmNext: return "arm_next";
                 case Action.Hook: return "hook";
                 case Action.Parry: return "parry";
                 case Action.Interact: return "interact";
@@ -270,7 +278,11 @@ namespace UKMC.Protocol
                 case "weapon_3": return Action.Weapon3;
                 case "weapon_4": return Action.Weapon4;
                 case "weapon_5": return Action.Weapon5;
+                case "weapon_6": return Action.Weapon6;
                 case "punch": return Action.Punch;
+                case "punch_feedbacker": return Action.PunchFeedbacker;
+                case "punch_knuckleblaster": return Action.PunchKnuckleblaster;
+                case "arm_next": return Action.ArmNext;
                 case "hook": return Action.Hook;
                 case "parry": return Action.Parry;
                 case "interact": return Action.Interact;
