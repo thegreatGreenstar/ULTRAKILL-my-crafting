@@ -71,6 +71,7 @@ internal static class Program
         Run("startup report never carries a token", StartupReportHasNoSecret);
         Run("startup report rejects bad options", StartupReportRejectsBadOptions);
         BlockMesherTests.Register(Run);
+        BlockWorldTests.Register(Run);
         FrameTests.Register(Run);
         FocusTests.Register(Run);
         LinkTests.Register(Run);

@@ -222,7 +222,8 @@ namespace UKMC.Plugin.Core
             return mesh;
         }
 
-        private static uint BlockAt(SectionData data, int index)
+        /// <summary>The block id at one cell index, 0 for air.</summary>
+        public static uint BlockAt(SectionData data, int index)
         {
             var uniform = data as UniformSectionData;
             if (uniform != null)

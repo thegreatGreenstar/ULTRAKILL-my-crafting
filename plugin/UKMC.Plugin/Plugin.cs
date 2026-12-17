@@ -48,6 +48,7 @@ namespace UKMC.Plugin.BepInEx
         private static bool linkStarted;
         private static UnityInputFeeder feeder;
         private static LinkClient link;
+        private static UnityBlockWorld blockWorld;
 
         private ConfigEntry<string> transport;
         private ConfigEntry<string> focusSource;
@@ -97,11 +98,12 @@ namespace UKMC.Plugin.BepInEx
             {
                 linkStarted = true;
                 feeder = new UnityInputFeeder();
+                blockWorld = new UnityBlockWorld();
                 link = new LinkClient(
                     options,
                     feeder,
                     new UnityGameSnapshot(),
-                    new LinkListener(),
+                    blockWorld.Listener,
                     string.IsNullOrEmpty(UnityEngine.Application.version)
                         ? "ULTRAKILL"
                         : "ULTRAKILL " + UnityEngine.Application.version,
@@ -142,6 +144,10 @@ namespace UKMC.Plugin.BepInEx
             feeder.EnsureStarted();
             UnityFrameSource.Ensure(link);
             link.Tick();
+            if (blockWorld != null)
+            {
+                blockWorld.Drain();
+            }
         }
 
         /// <summary>Record the first call of the startup Harmony probe, once.</summary>
