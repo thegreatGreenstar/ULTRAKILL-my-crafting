@@ -20,12 +20,13 @@ use input::Input;
 use link::{Link, LinkConfig, LinkStatus, TARGET};
 use mod_api::{
     ClientHost, ClientSetupEvent, ClientStoppingEvent, ClientTickPostEvent, Flow,
-    GuiRenderPostEvent, Hooks, InputKeyEvent, KeyMappingPreEvent, MouseButtonPreEvent,
-    MouseScrollingEvent, MovementInputEvent, PlayerTurnEvent, RenderFrameEvent,
-    ScreenKeyPressedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent, Text,
+    GuiRenderPostEvent, Hooks, InputKeyEvent, KeyAction, KeyMappingPreEvent, KeyRegistration,
+    MouseButtonPreEvent, MouseScrollingEvent, MovementInputEvent, PlayerTurnEvent, Registrar,
+    RegistrationContext, RenderFrameEvent, ScreenKeyPressedPreEvent, ScreenMouseScrolledPreEvent,
+    ScreenRenderPostEvent, Text,
 };
 use picture::Picture;
-use settings::Settings;
+use settings::{Settings, mode};
 use ukmc_protocol::message::{Focus, Message, SwitchReason, World, WorldClose, WorldMode};
 
 /// The mod id: the owner of the key mappings, textures and mod screen.
@@ -53,6 +54,19 @@ struct WorldSync {
 
 #[mod_api::horizon_mod]
 impl Hooks for Mod {
+    fn register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext) {
+        registrar.register_key_mapping(
+            KeyRegistration::new("toggle_v1", "key.keyboard.f7")
+                .label("Toggle V1 / Steve")
+                .category("ULTRAKILL-my-crafting"),
+        );
+        registrar.register_key_mapping(
+            KeyRegistration::new("open_settings", "key.keyboard.f6")
+                .label("Open settings")
+                .category("ULTRAKILL-my-crafting"),
+        );
+    }
+
     fn client_setup(&self, _host: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
         log::info!(target: TARGET, "ULTRAKILL-my-crafting starting");
         self.link.start(LinkConfig::default());
@@ -65,6 +79,7 @@ impl Hooks for Mod {
     }
 
     fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
+        self.settings.tick(host);
         self.sync_world(host);
         self.sync_mode();
         self.link.outbox().set_focus(Focus {
@@ -72,18 +87,28 @@ impl Hooks for Mod {
             playing: host.playing(),
         });
         self.report_status(host);
+        self.fallback_after_switch(host);
         self.input.tick(host, &self.link, &self.settings);
         let shared = self.link.shared();
         let frame = shared.take_frame();
-        self.picture.tick(
-            host,
-            mode(&self.settings),
-            frame,
-            !self.input.pending_inventory(),
-        );
+        self.picture
+            .tick(host, &self.settings, frame, !self.input.pending_inventory());
     }
 
-    fn input_key(&self, _host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
+    fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
+        if event.action == KeyAction::Press {
+            match event.key {
+                "key.keyboard.f7" => {
+                    self.toggle_v1(host);
+                    return;
+                }
+                "key.keyboard.f6" => {
+                    self.settings.request_settings();
+                    return;
+                }
+                _ => {}
+            }
+        }
         self.input.input_key(event, &self.settings);
     }
 
@@ -116,6 +141,10 @@ impl Hooks for Mod {
         host: &dyn ClientHost,
         event: &mut ScreenKeyPressedPreEvent<'_>,
     ) -> Flow {
+        let flow = self.settings.key(host, event, &self.link);
+        if flow == Flow::Cancel {
+            return flow;
+        }
         self.input
             .screen_key_pressed_pre(host, event, &self.settings)
     }
@@ -130,21 +159,54 @@ impl Hooks for Mod {
     }
 
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
-        self.picture.draw(host, event.draw);
+        self.picture.draw(host, event.draw, &self.settings);
+        self.settings
+            .draw(host, event.draw, &self.link.shared().snapshot());
     }
 
     fn gui_render_post(&self, host: &dyn ClientHost, event: &mut GuiRenderPostEvent<'_>) {
+        if !self.settings.hud() {
+            return;
+        }
         let shared = self.link.shared();
         self.hud
             .draw(host, event.batch, &shared, mode(&self.settings));
     }
 
     fn render_frame(&self, host: &dyn ClientHost, _: &mut RenderFrameEvent) -> Flow {
-        self.picture.frame(host)
+        self.picture.frame(host, &self.settings)
     }
 }
 
 impl Mod {
+    /// F7 enters V1 only with a live link; without ULTRAKILL it stays in Steve
+    /// and says so. Leaving V1 always works.
+    fn toggle_v1(&self, host: &mut dyn ClientHost) {
+        if !self.settings.v1()
+            && !matches!(self.link.shared().status(), LinkStatus::Connected { .. })
+        {
+            let _ = host.chat_line(Text::literal(
+                "ULTRAKILL is not connected, staying in Steve",
+            ));
+            return;
+        }
+        self.settings.toggle_v1();
+    }
+
+    /// A refused or timed-out switch leaves V1 and returns to Steve.
+    fn fallback_after_switch(&self, host: &mut dyn ClientHost) {
+        if !self.settings.v1() {
+            return;
+        }
+        let Some(error) = self.link.shared().snapshot().switch_error else {
+            return;
+        };
+        self.settings.set_v1(false);
+        let _ = host.chat_line(Text::literal(format!(
+            "ULTRAKILL switch failed: {error}; back to Steve"
+        )));
+    }
+
     fn sync_mode(&self) {
         let v1 = self.settings.v1();
         let mut last = self.last_mode.lock().unwrap();
@@ -227,13 +289,5 @@ impl Mod {
             log::info!(target: TARGET, "{line}");
             let _ = host.chat_line(Text::literal(line));
         }
-    }
-}
-
-fn mode(settings: &Settings) -> WorldMode {
-    if settings.v1() {
-        WorldMode::V1
-    } else {
-        WorldMode::Steve
     }
 }

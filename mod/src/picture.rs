@@ -14,6 +14,7 @@ use ukmc_protocol::message::WorldMode;
 use crate::MOD_ID;
 use crate::frame::Frame;
 use crate::link::{FRAME_HEIGHT, FRAME_WIDTH, TARGET};
+use crate::settings::{Screen, Settings, mode};
 
 /// The dynamic texture name, in the short form `sprite` resolves.
 const TEXTURE: &str = "ukmc_horizon:frame";
@@ -32,30 +33,38 @@ impl Picture {
     pub fn tick(
         &self,
         host: &mut dyn ClientHost,
-        mode: WorldMode,
+        settings: &Settings,
         frame: Option<Frame>,
         open_allowed: bool,
     ) {
+        let mode = mode(settings);
+        let screen = settings.screen();
         if !host.playing() {
-            if host.mod_screen() == Some(MOD_ID) {
+            if host.mod_screen() == Some(MOD_ID) && screen == Screen::Picture {
                 host.mod_screen_close(MOD_ID);
+                settings.set_screen(Screen::None);
             }
             return;
         }
         if mode == WorldMode::V1 {
-            if open_allowed && host.mod_screen() != Some(MOD_ID) && host.current_screen().is_none()
+            if open_allowed
+                && screen != Screen::Settings
+                && host.mod_screen() != Some(MOD_ID)
+                && host.current_screen().is_none()
             {
                 let opened = host.mod_screen_open(MOD_ID);
                 if opened {
+                    settings.set_screen(Screen::Picture);
                     let grabbed = host.mod_screen_grab_pointer(MOD_ID, true);
                     log::info!(target: TARGET, "picture screen opened, pointer grabbed={grabbed}");
                 } else {
                     log::debug!(target: TARGET, "picture screen could not open yet");
                 }
             }
-        } else if host.mod_screen() == Some(MOD_ID) {
+        } else if host.mod_screen() == Some(MOD_ID) && screen == Screen::Picture {
             let _ = host.mod_screen_grab_pointer(MOD_ID, false);
             host.mod_screen_close(MOD_ID);
+            settings.set_screen(Screen::None);
             log::info!(target: TARGET, "picture screen closed for Steve mode");
         }
         if let Some(frame) = frame {
@@ -97,8 +106,8 @@ impl Picture {
     }
 
     /// Draw the picture on our own mod screen only.
-    pub fn draw(&self, host: &dyn ClientHost, draw: &mut dyn DrawContext) {
-        if host.mod_screen() != Some(MOD_ID) {
+    pub fn draw(&self, host: &dyn ClientHost, draw: &mut dyn DrawContext, settings: &Settings) {
+        if host.mod_screen() != Some(MOD_ID) || settings.screen() != Screen::Picture {
             return;
         }
         let size = draw.size();
@@ -122,8 +131,8 @@ impl Picture {
     }
 
     /// Cancel the world while the picture screen is open.
-    pub fn frame(&self, host: &dyn ClientHost) -> Flow {
-        if host.mod_screen() == Some(MOD_ID) {
+    pub fn frame(&self, host: &dyn ClientHost, settings: &Settings) -> Flow {
+        if host.mod_screen() == Some(MOD_ID) && settings.screen() == Screen::Picture {
             Flow::Cancel
         } else {
             Flow::Continue

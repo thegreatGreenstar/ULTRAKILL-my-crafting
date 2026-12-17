@@ -266,6 +266,9 @@ impl Input {
         if host.mod_screen() != Some(MOD_ID) {
             return Flow::Continue;
         }
+        if settings.screen() == crate::settings::Screen::Settings {
+            return Flow::Continue;
+        }
         if event.key == "key.keyboard.escape" {
             settings.set_v1(false);
             return Flow::Continue;
@@ -285,7 +288,10 @@ impl Input {
         event: &mut ScreenMouseScrolledPreEvent<'_>,
         settings: &Settings,
     ) -> Flow {
-        if host.mod_screen() != Some(MOD_ID) || !settings.v1() {
+        if host.mod_screen() != Some(MOD_ID)
+            || settings.screen() != crate::settings::Screen::Picture
+            || !settings.v1()
+        {
             return Flow::Continue;
         }
         let mut state = self.state.lock().unwrap();
