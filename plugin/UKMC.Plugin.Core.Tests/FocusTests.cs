@@ -85,14 +85,18 @@ internal static class FocusTests
             Path.Combine(root, "plugin", "UKMC.Plugin.Core"),
             Path.Combine(root, "plugin", "UKMC.Plugin"),
         };
+        // Window ownership calls only. The link may use other Win32 families,
+        // such as GetFileInformationByHandle for the mapping identity.
         string[] forbidden =
         {
             "user32",
-            "kernel32",
             "GetForegroundWindow",
+            "GetActiveWindow",
             "GetWindowThreadProcessId",
             "EnumWindows",
             "SetWindowPos",
+            "SetForegroundWindow",
+            "ShowWindow",
         };
         int scanned = 0;
         foreach (string directory in directories)

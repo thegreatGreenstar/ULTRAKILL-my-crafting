@@ -618,6 +618,12 @@ internal static class FrameTests
         byte[] encoded = header.Encode();
         Array.Copy(encoded, bytes, encoded.Length);
         File.WriteAllBytes(path, bytes);
+        if (!OperatingSystem.IsWindows())
+        {
+            // The mod creates the mapping 0600 and the segment refuses anything looser.
+            File.SetUnixFileMode(
+                path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
     }
 
     private static bool TryTake(FrameSegment segment, out byte slot, out byte[] image)

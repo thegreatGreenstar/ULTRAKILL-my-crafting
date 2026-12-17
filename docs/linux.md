@@ -181,7 +181,9 @@ Even with ULTRAKILL minimized and the Steam window active, Wine returned the gam
 
 The shipped plugin makes no Win32 window call. Focus comes from the mod's `focus` message, which the protocol defines and the link proof exercised, and `Input.FocusSource` (`mod` by default, `always` to force input on) is the fallback where the signal is unavailable. The virtual keyboard and mouse stay, with `InputSettings.BackgroundBehavior.IgnoreFocus` so they keep working while Horizon has focus.
 
-The production input loop that consumes the policy is issue #18. Until it lands, the link probe is the runtime evidence that injected input reaches V1 under Proton, and the policy is covered by the plugin core tests rather than by a wired feeder.
+The production loop is `UKMC.Plugin.Core.LinkClient`. It discovers the rendezvous file, completes the handshake, watches the heartbeat, reconnects after a drop and consumes the focus policy on the link thread. The BepInEx host supplies the Unity input feeder, the V1 pose and HUD snapshot and the switch hook. `tests/test_plugin_link_interop.py` drives the whole loop against the fake Horizon peer over both transports.
+
+The shared mapping identity is the one part not proven under Proton. The plugin reports the dev/ino it observes through Wine, and nothing yet shows those equal the mod's Linux `st_dev`/`st_ino`; the native link run used TCP. With `Link.Transport=auto` a rejected shared mapping retries over the TCP fallback, so the link still works under Proton. Issue #19 owns settling it.
 
 ## Packages
 

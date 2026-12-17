@@ -26,6 +26,7 @@ namespace UKMC.Plugin
     {
         private readonly FrameLimits limits;
         private readonly ulong segmentSize;
+        private readonly FileIdentity identity;
         private readonly FileStream stream;
         private readonly MemoryMappedFile mapping;
         private readonly MemoryMappedViewAccessor view;
@@ -37,6 +38,7 @@ namespace UKMC.Plugin
         private FrameSegment(
             FrameLimits limits,
             ulong segmentSize,
+            FileIdentity identity,
             FileStream stream,
             MemoryMappedFile mapping,
             MemoryMappedViewAccessor view,
@@ -44,6 +46,7 @@ namespace UKMC.Plugin
         {
             this.limits = limits;
             this.segmentSize = segmentSize;
+            this.identity = identity;
             this.stream = stream;
             this.mapping = mapping;
             this.view = view;
@@ -60,6 +63,16 @@ namespace UKMC.Plugin
         public uint SlotStride
         {
             get { return this.limits.SlotStride; }
+        }
+
+        /// <summary>
+        /// The identity of the mapped file, taken from the descriptor or
+        /// handle that is actually mapped. `ready.mapping` carries its dev,
+        /// ino and size.
+        /// </summary>
+        public FileIdentity Identity
+        {
+            get { return this.identity; }
         }
 
         /// <summary>
@@ -103,14 +116,6 @@ namespace UKMC.Plugin
                     + " differs from welcome " + limits.SlotStride);
             }
 
-            long length = new FileInfo(path).Length;
-            if ((ulong)length != expected.SegmentSize)
-            {
-                throw ProtocolException.FrameInvalid(
-                    "segment file is " + length + " bytes, expected "
-                    + expected.SegmentSize);
-            }
-
             var copy = new FrameLimits
             {
                 WidthMax = limits.WidthMax,
@@ -120,7 +125,15 @@ namespace UKMC.Plugin
             };
             if (Environment.OSVersion.Platform == PlatformID.Unix)
             {
-                return OpenUnix(path, expected, copy, length);
+                return OpenUnix(path, expected, copy);
+            }
+
+            long length = new FileInfo(path).Length;
+            if ((ulong)length != expected.SegmentSize)
+            {
+                throw ProtocolException.FrameInvalid(
+                    "segment file is " + length + " bytes, expected "
+                    + expected.SegmentSize);
             }
 
             return OpenWindows(path, expected, copy, length);
@@ -289,8 +302,7 @@ namespace UKMC.Plugin
         private static FrameSegment OpenUnix(
             string path,
             SegmentExpectations expected,
-            FrameLimits limits,
-            long length)
+            FrameLimits limits)
         {
             int descriptor = UnixOpen(path, OpenReadWrite | OpenNoFollow);
             if (descriptor < 0)
@@ -301,9 +313,18 @@ namespace UKMC.Plugin
 
             try
             {
+                FileIdentity identity = FileIdentity.FromUnixDescriptor(descriptor);
+                identity.RequirePrivateFile();
+                if (identity.Size != expected.SegmentSize)
+                {
+                    throw ProtocolException.FrameInvalid(
+                        "segment file is " + identity.Size + " bytes, expected "
+                        + expected.SegmentSize);
+                }
+
                 IntPtr address = UnixMmap(
                     IntPtr.Zero,
-                    (UIntPtr)(ulong)length,
+                    (UIntPtr)identity.Size,
                     ProtRead | ProtWrite,
                     MapShared,
                     descriptor,
@@ -317,10 +338,11 @@ namespace UKMC.Plugin
                 // Keep the mapping out of core dumps and, when the limit
                 // allows, out of swap. Both are best effort: mlock fails on a
                 // low RLIMIT_MEMLOCK and the frames still work.
-                UnixMadvise(address, (UIntPtr)(ulong)length, MadvDontDump);
-                UnixMlock(address, (UIntPtr)(ulong)length);
+                UnixMadvise(address, (UIntPtr)identity.Size, MadvDontDump);
+                UnixMlock(address, (UIntPtr)identity.Size);
 
-                var segment = new FrameSegment(limits, expected.SegmentSize, null, null, null, true);
+                var segment = new FrameSegment(
+                    limits, expected.SegmentSize, identity, null, null, null, true);
                 unsafe
                 {
                     segment.pointer = (byte*)address;
@@ -374,7 +396,17 @@ namespace UKMC.Plugin
                 view.ReadArray(0, prefix, 0, prefix.Length);
                 FrameValidation.ValidateSegmentPrefix(prefix, expected);
 
-                var segment = new FrameSegment(limits, expected.SegmentSize, stream, mapping, view, false);
+                FileIdentity identity = FileIdentity.FromWindowsHandle(stream.SafeFileHandle);
+                identity.RequirePrivateFile();
+                if (identity.Size != expected.SegmentSize)
+                {
+                    throw ProtocolException.FrameInvalid(
+                        "segment file is " + identity.Size + " bytes, expected "
+                        + expected.SegmentSize);
+                }
+
+                var segment = new FrameSegment(
+                    limits, expected.SegmentSize, identity, stream, mapping, view, false);
                 segment.AcquirePointer();
                 return segment;
             }
