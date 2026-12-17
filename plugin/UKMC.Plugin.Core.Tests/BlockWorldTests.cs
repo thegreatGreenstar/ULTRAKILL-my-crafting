@@ -104,6 +104,13 @@ internal static class BlockWorldTests
     {
         var world = new BlockWorld();
         world.Open(World(1));
+        world.MovePlayer(new Player
+        {
+            WorldId = 1,
+            Pos = new double[] { 0, 64, 0 },
+            Rot = new float[] { 0, 0 },
+            SkyLight = 1f,
+        });
         world.AddSection(UniformWorld(1, 2, 0, 0, 0));
         world.AddSection(UniformWorld(1, 0, 0, 0, 0));
         SectionKey key;

@@ -171,7 +171,9 @@ namespace UKMC.Plugin.Core
                 this.sections.Clear();
                 this.pending.Clear();
                 this.removed.Clear();
-                this.player = world.At;
+                // world.at is the camera (eye) position, while the anchor
+                // pairs V1's feet with the player's feet. Wait for `player`.
+                this.player = null;
             }
         }
 
