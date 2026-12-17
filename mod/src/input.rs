@@ -168,7 +168,7 @@ impl Input {
     /// Held state from every key, on any screen. The screen hooks also see keys
     /// a menu consumed, so this is the one path that works in and out of the
     /// picture screen.
-    pub fn input_key(&self, event: &InputKeyEvent<'_>, settings: &Settings) {
+    pub fn input_key(&self, host: &dyn ClientHost, event: &InputKeyEvent<'_>, settings: &Settings) {
         if !settings.v1() {
             return;
         }
@@ -179,6 +179,11 @@ impl Input {
             if let Some(action) = action_for(&mapping) {
                 set_held(&mut state.held, action, pressed);
             }
+        }
+        // The mod's own registered keys (rebindable in Controls): the player's
+        // key decides the action, and the plugin presses the game's binding.
+        if let Some(action) = registered_action(host, event.key) {
+            set_held(&mut state.held, action, pressed);
         }
     }
 
@@ -345,6 +350,24 @@ fn cancels_vanilla(mapping: &str) -> bool {
             | "key.sneak"
             | "key.sprint"
     )
+}
+
+/// The action of one of the mod's own registered key mappings.
+fn registered_action(host: &dyn ClientHost, key: &str) -> Option<Action> {
+    const KEYS: [(&str, Action); 4] = [
+        ("whiplash", Action::Hook),
+        ("punch_feedbacker", Action::PunchFeedbacker),
+        ("punch_knuckleblaster", Action::PunchKnuckleblaster),
+        ("arm_next", Action::ArmNext),
+    ];
+    for (id, action) in KEYS {
+        if let Some((bound, _)) = host.mod_key(MOD_ID, id)
+            && bound == key
+        {
+            return Some(action);
+        }
+    }
+    None
 }
 
 fn action_for(mapping: &str) -> Option<Action> {

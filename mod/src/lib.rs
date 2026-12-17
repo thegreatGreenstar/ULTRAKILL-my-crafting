@@ -65,6 +65,26 @@ impl Hooks for Mod {
                 .label("Open settings")
                 .category("ULTRAKILL-my-crafting"),
         );
+        registrar.register_key_mapping(
+            KeyRegistration::new("whiplash", "key.keyboard.r")
+                .label("Whiplash")
+                .category("ULTRAKILL-my-crafting"),
+        );
+        registrar.register_key_mapping(
+            KeyRegistration::new("punch_feedbacker", "key.keyboard.f")
+                .label("Punch (Feedbacker)")
+                .category("ULTRAKILL-my-crafting"),
+        );
+        registrar.register_key_mapping(
+            KeyRegistration::new("punch_knuckleblaster", "key.keyboard.g")
+                .label("Punch (Knuckleblaster)")
+                .category("ULTRAKILL-my-crafting"),
+        );
+        registrar.register_key_mapping(
+            KeyRegistration::new("arm_next", "key.keyboard.v")
+                .label("Change arm")
+                .category("ULTRAKILL-my-crafting"),
+        );
     }
 
     fn client_setup(&self, _host: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
@@ -113,7 +133,7 @@ impl Hooks for Mod {
                 _ => {}
             }
         }
-        self.input.input_key(event, &self.settings);
+        self.input.input_key(host, event, &self.settings);
     }
 
     fn key_mapping_pre(

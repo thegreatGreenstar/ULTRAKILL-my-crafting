@@ -131,6 +131,9 @@ pub enum Action {
     Weapon5,
     // Arms and interaction.
     Punch,
+    PunchFeedbacker,
+    PunchKnuckleblaster,
+    ArmNext,
     Hook,
     Parry,
     Interact,

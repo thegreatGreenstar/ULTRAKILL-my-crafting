@@ -229,6 +229,13 @@ namespace UKMC.Plugin.BepInEx
                 case Action.Weapon4: this.AddKey("Weapon", "Railcannon", Key.Digit4); break;
                 case Action.Weapon5: this.AddKey("Weapon", "Rocket Launcher", Key.Digit5); break;
                 case Action.Punch: this.AddKey("Fist", "Punch", Key.F); break;
+                case Action.PunchFeedbacker:
+                    this.AddKey("Fist", "Punch (Feedbacker)", Key.F);
+                    break;
+                case Action.PunchKnuckleblaster:
+                    this.AddKey("Fist", "Punch (Knuckleblaster)", Key.G);
+                    break;
+                case Action.ArmNext: this.AddKey("Fist", "Change Fist", Key.G); break;
                 case Action.Hook: this.AddKey("Fist", "Hook", Key.R); break;
                 case Action.Parry: this.AddKey("Fist", "Punch", Key.F); break;
                 case Action.Interact: this.keys.Add(Key.E); break;
