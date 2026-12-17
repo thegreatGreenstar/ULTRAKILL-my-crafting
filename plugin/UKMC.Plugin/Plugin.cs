@@ -45,6 +45,9 @@ namespace UKMC.Plugin.BepInEx
         internal static FocusPolicy Focus { get; private set; }
 
         private static bool probeFired;
+        private static bool linkStarted;
+        private static UnityInputFeeder feeder;
+        private static LinkClient link;
 
         private ConfigEntry<string> transport;
         private ConfigEntry<string> focusSource;
@@ -90,7 +93,23 @@ namespace UKMC.Plugin.BepInEx
                     typeof(NewMovementUpdatePatch),
                     nameof(NewMovementUpdatePatch.Postfix)));
 
-            Focus = new FocusPolicy(options.Focus);
+            if (!linkStarted)
+            {
+                linkStarted = true;
+                feeder = new UnityInputFeeder();
+                link = new LinkClient(
+                    options,
+                    feeder,
+                    new UnityGameSnapshot(),
+                    new LinkListener(),
+                    string.IsNullOrEmpty(UnityEngine.Application.version)
+                        ? "ULTRAKILL"
+                        : "ULTRAKILL " + UnityEngine.Application.version,
+                    new BepInExLinkLog(Logger));
+                link.Start();
+            }
+
+            Focus = link.Focus;
             Logger.LogInfo(StartupReport.Format(options));
             Logger.LogInfo(Focus.Describe());
             Logger.LogInfo("Harmony patch applied: " + target.DeclaringType.FullName + "." + target.Name);
@@ -110,6 +129,18 @@ namespace UKMC.Plugin.BepInEx
             {
                 Instance = null;
             }
+        }
+
+        /// <summary>Run the per-frame link work from the main thread.</summary>
+        internal static void Frame()
+        {
+            if (feeder == null || link == null)
+            {
+                return;
+            }
+
+            feeder.EnsureStarted();
+            link.Tick();
         }
 
         /// <summary>Record the first call of the startup Harmony probe, once.</summary>

@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: MIT
+// The Unity snapshot source: V1's pose and the HUD values from the running game.
+
+using System;
+using System.Reflection;
+using UKMC.Protocol;
+using UnityEngine;
+
+namespace UKMC.Plugin.BepInEx
+{
+    /// <summary>
+    /// Reads V1's pose and HUD from the running game.
+    ///
+    /// The wire wants Minecraft world blocks and degrees. ULTRAKILL uses two
+    /// Unity units per Minecraft block, so positions and velocities divide by
+    /// two. Rotation is the camera's Unity euler angles wrapped into the
+    /// protocol ranges.
+    ///
+    /// Every value comes from a member checked against the local
+    /// Assembly-CSharp build. The hud shape has no generic ammo or rank name in
+    /// the game, so ammo is -1 (not applicable), the rank label is a
+    /// provisional map of rankIndex, and the parry warning stays false until
+    /// the arm work owns it.
+    /// </summary>
+    internal sealed class UnityGameSnapshot : IGameSnapshotSource
+    {
+        private const float UnitsPerBlock = 2f;
+
+        private static readonly FieldInfo StyleMeter = typeof(StyleHUD).GetField(
+            "currentMeter", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        private static readonly FieldInfo Difficulty = typeof(NewMovement).GetField(
+            "difficulty", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        // The assembly carries no rank-name string, so this maps rankIndex.
+        // Cosmetic until the HUD work verifies it in game.
+        private static readonly string[] RankLabels =
+        {
+            "D", "C", "B", "A", "S", "SS", "SSS", "ULT",
+        };
+
+        public UKMC.Protocol.State ReadState(uint worldId, ulong seq)
+        {
+            NewMovement player = MonoSingleton<NewMovement>.Instance;
+            CameraController camera = MonoSingleton<CameraController>.Instance;
+            if (player == null || camera == null || camera.cam == null || player.rb == null)
+            {
+                return null;
+            }
+
+            Transform view = camera.cam.transform;
+            Vector3 eye = view.position / UnitsPerBlock;
+            Vector3 euler = view.rotation.eulerAngles;
+            float yaw = Wrap180(euler.y);
+            float pitch = Mathf.Clamp(Wrap180(euler.x), -90f, 90f);
+            float roll = Wrap180(euler.z);
+            Vector3 feet = new Vector3(
+                player.transform.position.x,
+                player.playerCollider != null
+                    ? player.playerCollider.bounds.min.y
+                    : player.transform.position.y,
+                player.transform.position.z) / UnitsPerBlock;
+            Vector3 velocity = player.rb.velocity / UnitsPerBlock;
+            bool grounded = player.gc != null && player.gc.onGround;
+
+            return new UKMC.Protocol.State
+            {
+                Seq = seq,
+                WorldId = worldId,
+                Mode = WorldMode.V1,
+                Pos = new double[] { eye.x, eye.y, eye.z },
+                Rot = new float[] { yaw, pitch, roll },
+                Fov = camera.cam.fieldOfView,
+                Feet = new double[] { feet.x, feet.y, feet.z },
+                Velocity = new double[] { velocity.x, velocity.y, velocity.z },
+                OnGround = grounded,
+            };
+        }
+
+        public Hud ReadHud(ulong seq)
+        {
+            NewMovement player = MonoSingleton<NewMovement>.Instance;
+            if (player == null)
+            {
+                return null;
+            }
+
+            float health = Mathf.Clamp(player.hp - player.antiHp, 0f, 1000000f);
+            float maxHealth = Mathf.Clamp(MaxHealth(player), 0.001f, 1000000f);
+
+            StatsManager stats = MonoSingleton<StatsManager>.Instance;
+            StyleHUD style = MonoSingleton<StyleHUD>.Instance;
+            GunControl guns = MonoSingleton<GunControl>.Instance;
+            FistControl fists = MonoSingleton<FistControl>.Instance;
+
+            int slot = guns != null ? Mathf.Clamp(guns.currentSlotIndex + 1, 1, 5) : 1;
+            string weaponName = guns != null && guns.currentWeapon != null
+                ? Shorten(guns.currentWeapon.name, 32)
+                : string.Empty;
+            bool alt = false;
+            if (guns != null && guns.currentWeapon != null)
+            {
+                WeaponIdentifier identifier = guns.currentWeapon.GetComponent<WeaponIdentifier>();
+                alt = identifier != null && identifier.alternateVersion;
+            }
+
+            return new Hud
+            {
+                Seq = seq,
+                Visible = true,
+                Health = health,
+                MaxHealth = maxHealth,
+                Style = new HudStyle
+                {
+                    Rank = style != null ? RankLabel(style.rankIndex) : string.Empty,
+                    Meter = style != null ? MeterFraction(style) : 0f,
+                    Score = stats != null ? (uint)Math.Max(0, stats.stylePoints) : 0u,
+                },
+                Weapon = new HudWeapon
+                {
+                    Slot = (byte)slot,
+                    Name = weaponName,
+                    Variation = guns != null
+                        ? (byte)Mathf.Clamp(guns.currentVariationIndex, 0, 255)
+                        : (byte)0,
+                    Alt = alt,
+                    Ammo = -1,
+                    MaxAmmo = -1,
+                },
+                Arm = ArmName(fists),
+                Parry = new HudParry { Warning = false, WindowMs = 0 },
+                Notice = new HudNotice { Text = string.Empty, TtlMs = 0 },
+            };
+        }
+
+        private static float MaxHealth(NewMovement player)
+        {
+            // GetHealth's own cap: 100, or 200 on the hardest difficulty and
+            // after repeated checkpoint restarts.
+            int max = 100;
+            try
+            {
+                if (Difficulty != null)
+                {
+                    int difficulty = (int)Difficulty.GetValue(player);
+                    if (difficulty == 0
+                        || (difficulty == 1 && player.sameCheckpointRestarts > 2))
+                    {
+                        max = 200;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // The reflection is optional; 100 is still a valid floor.
+            }
+
+            return Math.Max(max, player.hp);
+        }
+
+        private static float MeterFraction(StyleHUD style)
+        {
+            try
+            {
+                StyleRank rank = style.currentRank;
+                if (StyleMeter == null || rank == null || rank.maxMeter <= 0)
+                {
+                    return 0f;
+                }
+
+                return Mathf.Clamp01((float)StyleMeter.GetValue(style) / rank.maxMeter);
+            }
+            catch (Exception)
+            {
+                return 0f;
+            }
+        }
+
+        private static string RankLabel(int index)
+        {
+            if (index < 0)
+            {
+                return string.Empty;
+            }
+
+            return index < RankLabels.Length
+                ? RankLabels[index]
+                : RankLabels[RankLabels.Length - 1];
+        }
+
+        private static string ArmName(FistControl fists)
+        {
+            if (fists == null)
+            {
+                return string.Empty;
+            }
+
+            try
+            {
+                if (fists.currentArmObject != null)
+                {
+                    return Shorten(fists.currentArmObject.name, 16);
+                }
+            }
+            catch (Exception)
+            {
+                // The arm list may not be spawned yet.
+            }
+
+            return string.Empty;
+        }
+
+        private static string Shorten(string text, int max)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return string.Empty;
+            }
+
+            return text.Length <= max ? text : text.Substring(0, max);
+        }
+
+        private static float Wrap180(float degrees)
+        {
+            degrees %= 360f;
+            if (degrees > 180f)
+            {
+                degrees -= 360f;
+            }
+            else if (degrees < -180f)
+            {
+                degrees += 360f;
+            }
+
+            return degrees;
+        }
+    }
+}

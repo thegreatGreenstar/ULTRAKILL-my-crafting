@@ -17,6 +17,7 @@ namespace UKMC.Plugin.BepInEx
         internal static void Postfix()
         {
             UkmcPlugin.NoteHarmonyProbeFired();
+            UkmcPlugin.Frame();
         }
     }
 }
