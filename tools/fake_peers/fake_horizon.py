@@ -49,7 +49,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-planes", type=int, default=1)
     parser.add_argument("--heartbeat-ms", type=int, default=100)
     parser.add_argument("--timeout-ms", type=int, default=500)
-    parser.add_argument("--script", choices=("basic", "full"), default="basic")
+    parser.add_argument("--script", choices=("basic", "full", "collision"), default="basic")
     parser.add_argument("--accept-timeout", type=float, default=15.0)
     parser.add_argument("--read-timeout", type=float, default=10.0)
     return parser.parse_args(argv)
@@ -333,6 +333,18 @@ class FakeHorizon:
                 conn, wire.player_message(1, [0.5, 64.0, 0.5], [90.0, 0.0], 0.75)
             )
             self.send_json(conn, wire.pointer_message(1, 0.25, 0.75, True))
+        if a.script == "collision":
+            # A palette floor at y=0 with a wall column at x=15, and a solid
+            # uniform section above: two section kinds, two face heights and
+            # a vertical wall for the drop and slide models.
+            self.send_json(conn, wire.block_def_message(1, "minecraft:stone"))
+            cells = tuple(
+                1 if index < 256 or (index & 15) == 15 else 0 for index in range(4096)
+            )
+            self.send_section(
+                conn, wire.build_section(1, 0, 0, 0, 2, palette=(0, 1), cells=cells)
+            )
+            self.send_section(conn, wire.build_section(1, 0, 1, 0, 1, block_id=1))
 
         second_batch = False
         last_state_seq = 0

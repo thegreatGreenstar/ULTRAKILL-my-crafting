@@ -122,6 +122,7 @@ KNOWN_TYPES = frozenset(
         "input_reset",
         "pointer",
         "focus",
+        "pause",
         "state",
         "hud",
         "world",
@@ -781,6 +782,16 @@ def validate_focus(obj: dict[str, Any]) -> dict[str, Any]:
     return {"focused": f.boolean("focused"), "playing": f.boolean("playing")}
 
 
+def pause_message(paused: bool) -> dict[str, Any]:
+    return {"t": "pause", "paused": paused}
+
+
+def validate_pause(obj: dict[str, Any]) -> dict[str, Any]:
+    f = Fields(obj, "pause")
+    f.exact("t", "pause")
+    return {"paused": f.boolean("paused")}
+
+
 def world_message(
     world_id: int, dimension: str, min_y: int, max_y: int, at: list[float]
 ) -> dict[str, Any]:
@@ -1117,7 +1128,7 @@ def validate_block_def(obj: dict[str, Any]) -> dict[str, Any]:
 
 
 class SectionInfo:
-    __slots__ = ("world_id", "sx", "sy", "sz", "kind", "block_id", "palette")
+    __slots__ = ("world_id", "sx", "sy", "sz", "kind", "block_id", "palette", "cells")
 
     def __init__(
         self,
@@ -1128,6 +1139,7 @@ class SectionInfo:
         kind: int,
         block_id: int | None,
         palette: tuple[int, ...],
+        cells: tuple[int, ...] = (),
     ) -> None:
         self.world_id = world_id
         self.sx = sx
@@ -1136,6 +1148,7 @@ class SectionInfo:
         self.kind = kind
         self.block_id = block_id
         self.palette = palette
+        self.cells = cells
 
 
 def parse_section(data: bytes | memoryview) -> SectionInfo:
@@ -1175,7 +1188,7 @@ def parse_section(data: bytes | memoryview) -> SectionInfo:
         cells = struct.unpack_from("<4096H", data, 24 + 4 * palette_count)
         if any(cell >= palette_count for cell in cells):
             raise bad("palette cell index is out of range")
-        return SectionInfo(world_id, sx, sy, sz, kind, None, palette)
+        return SectionInfo(world_id, sx, sy, sz, kind, None, palette, cells)
     raise bad(f"unknown section kind {kind}")
 
 

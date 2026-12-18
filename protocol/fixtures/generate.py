@@ -206,6 +206,7 @@ POINTER = {
     "right": False,
 }
 FOCUS = {"t": "focus", "focused": True, "playing": True}
+PAUSE = {"t": "pause", "paused": True}
 STATE = {
     "t": "state",
     "seq": 10,
@@ -303,6 +304,7 @@ def json_cases():
     valid("input_reset", INPUT_RESET)
     valid("pointer", POINTER)
     valid("focus", FOCUS)
+    valid("pause", PAUSE)
     valid("state", STATE)
     valid("hud", HUD)
     valid("hud/vitals", HUD_VITALS)

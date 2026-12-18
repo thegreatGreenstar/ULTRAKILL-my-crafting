@@ -37,6 +37,7 @@ namespace UKMC.Protocol
             "input_reset",
             "pointer",
             "focus",
+            "pause",
             "state",
             "hud",
             "world",
@@ -137,6 +138,7 @@ namespace UKMC.Protocol
                 case "input_reset": return InputReset.FromJson(obj);
                 case "pointer": return Pointer.FromJson(obj);
                 case "focus": return Focus.FromJson(obj);
+                case "pause": return Pause.FromJson(obj);
                 case "state": return State.FromJson(obj);
                 case "hud": return Hud.FromJson(obj);
                 case "world": return World.FromJson(obj);

@@ -329,6 +329,17 @@ Mod to plugin, window and play focus state.
 
 The mod sends `focus` on every change and once after `ready_ack`. If `focused` or `playing` becomes false, the plugin releases all virtual input and hides the pointer the same way as an `input_reset`. This replaces the upstream foreground-window check [UKP-HOW].
 
+### `pause`
+
+Either side, that side's pause state. The intent is one shared pause: pausing either game pauses both, and unpausing either resumes both.
+
+| Field | Type | Range | Meaning |
+| --- | --- | --- | --- |
+| `t` | string | exactly `pause` | Message type |
+| `paused` | bool | true or false | The sender's game is paused |
+
+Each side sends `pause` when its own pause state changes and once after `ready_ack`, and applies a received state it did not cause. Applying never simulates a pause: on the ULTRAKILL side the plugin saves `Time.timeScale` and sets it to 0, which stops fixed updates so nothing moves or falls, and restores it on resume. The game's own pause menu is deliberately not used, because it opens a menu the player cannot click while real input is off. On the Minecraft side the mod can only record the state: the Horizon API reports and can cancel a pause, but offers no way to open the pause screen or send the key that would, so ULTRAKILL pausing cannot force Minecraft to pause *(unverified until the API grows one)*. Minecraft pausing always reaches ULTRAKILL.
+
 ## State and HUD messages
 
 The plugin sends state and HUD snapshots to the mod. They are separate messages because pose updates are high frequency and HUD updates are lower frequency. The plugin never sends raw game frames on the control channel, and frames are carried only by the frame transport in [Frame transport](#frame-transport).

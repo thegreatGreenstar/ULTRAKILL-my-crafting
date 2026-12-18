@@ -43,6 +43,7 @@ code 0 with `"status": "PASS"` means the scripted session completed.
 | `tcp_link` | The same handshake over the TCP frame fallback, with frames as kind 3 records instead of the mailbox. |
 | `shm_burst` | An unpaced producer: the consumer sees the newest frame each time and the last frame id always arrives, so coalescing and newest-wins are exercised. |
 | `full_message_set` | Every mod-to-plugin message, all three binary section kinds, block definitions, a player and pointer snapshot, a section unload, two world ids and a V1 to Steve switch. |
+| `collision_drop` | A streamed palette floor and a solid uniform section above it go over the wire, the plugin rebuilds their top faces and drops a foot on them naive and swept: the walk lands, the slam tunnels naively and lands swept, so the clipping is reproduced in the harness. |
 | `plane_matrix` | All three plane purposes with the R8 stain stride padding, bottom-left origin and the premultiplied color flag. |
 | `frame_gaps` | Frame ids with gaps are accepted in order, as the protocol allows. |
 | `auth_failed_then_link` | A wrong token is rejected with `auth_failed`, the listener and session files survive, and the next connection completes a full session. |
@@ -61,6 +62,7 @@ peer's stdout or stderr.
 | File | Contents |
 | --- | --- |
 | `wire.py` | Record framing, strict JSON, message builders and validators, segment and frame headers, mailbox word, slot and section validation |
+| `physics.py` | A rough drop model: top faces from received blocks, and naive versus swept integration so a slam-speed tunnel shows up without the game |
 | `runtime.py` | Private directory, lock, rendezvous file, frame file, mapping, mailbox with lock stand-in |
 | `fake_horizon.py` | Mod peer: control server, handshake checker, message script, frame consumer |
 | `fake_ultrakill.py` | Plugin peer: control client, message handling, state/HUD sender, frame producer, fault injection |

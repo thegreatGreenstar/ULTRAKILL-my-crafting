@@ -291,6 +291,34 @@ def full_message_set(work_dir: str) -> ScenarioResult:
     return _finalize(result, problems)
 
 
+@scenario("collision_drop")
+def collision_drop(work_dir: str) -> ScenarioResult:
+    """A slam-speed drop tunnels through a thin floor unless the move is swept."""
+    result = run_pair(
+        "collision_drop",
+        ["--script", "collision", "--frames", "1"],
+        [["--frames", "1", "--physics", "drop"]],
+        work_dir,
+    )
+    problems: list[str] = []
+    _check_common(result, problems)
+    mod = _summary(result.mod)
+    plugin = _summary(result.plugins[0]) if result.plugins else {}
+    physics = plugin.get("physics", {})
+    walk = physics.get("walk", {})
+    slam = physics.get("slam", {})
+    _check(mod.get("sections_sent") == 2, f"mod sent {mod.get('sections_sent')} sections", problems)
+    _check(plugin.get("sections_loaded") == 2, f"plugin loaded {plugin.get('sections_loaded')} sections", problems)
+    _check(walk.get("naive_tunneled") is False, f"the walk drop tunneled: {walk}", problems)
+    _check(walk.get("swept_landed") is True, f"the swept walk did not land: {walk}", problems)
+    _check(slam.get("naive_tunneled") is True, f"the slam clipping was not reproduced: {slam}", problems)
+    wall = physics.get("wall", {})
+    _check(wall.get("naive_tunneled") is True, f"the wall clipping was not reproduced: {wall}", problems)
+    _check(wall.get("swept_stopped") is True, f"the swept slide did not stop: {wall}", problems)
+    _check(slam.get("swept_landed") is True, f"the swept slam did not land: {slam}", problems)
+    return _finalize(result, problems)
+
+
 @scenario("plane_matrix")
 def plane_matrix(work_dir: str) -> ScenarioResult:
     """All three plane purposes, R8 padding, bottom-left origin and premultiplied color."""

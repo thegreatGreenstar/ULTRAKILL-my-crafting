@@ -958,6 +958,41 @@ namespace UKMC.Protocol
         }
     }
 
+    /// <summary>Either side: that side's pause state, so pausing one game pauses the other and unpausing either resumes both.</summary>
+    public sealed class Pause : Message
+    {
+        public bool Paused { get; set; }
+
+        public override string TypeName
+        {
+            get { return "pause"; }
+        }
+
+        public override MessageSide? Sender
+        {
+            get { return null; }
+        }
+
+        public static Pause FromJson(JsonObject obj)
+        {
+            var message = new Pause();
+            message.Paused = JsonRead.BoolField(obj, "pause.paused", "paused");
+            return message;
+        }
+
+        public override JsonObject ToJson()
+        {
+            var obj = new JsonObject();
+            obj.Add("t", new JsonString(TypeName));
+            obj.Add("paused", new JsonBool(Paused));
+            return obj;
+        }
+
+        public override void Validate()
+        {
+        }
+    }
+
     /// <summary>Plugin to mod V1 camera and pose.</summary>
     public sealed class State : Message
     {

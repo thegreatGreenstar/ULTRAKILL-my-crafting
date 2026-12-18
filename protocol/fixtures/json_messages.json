@@ -90,6 +90,12 @@
     "payload_text": "{\"focused\":true,\"playing\":true,\"t\":\"focus\"}"
   },
   {
+    "name": "pause",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"paused\":true,\"t\":\"pause\"}"
+  },
+  {
     "name": "state",
     "type": "json",
     "valid": true,

@@ -21,7 +21,7 @@ pub const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 pub const MAX_COLLISION_BOXES: usize = 16;
 
 /// Every JSON message type name in version 1.
-pub const MESSAGE_TYPES: [&str; 21] = [
+pub const MESSAGE_TYPES: [&str; 22] = [
     "hello",
     "welcome",
     "ready",
@@ -34,6 +34,7 @@ pub const MESSAGE_TYPES: [&str; 21] = [
     "input_reset",
     "pointer",
     "focus",
+    "pause",
     "state",
     "hud",
     "world",
@@ -306,6 +307,13 @@ pub struct Focus {
     pub playing: bool,
 }
 
+/// Either side: that side's pause state, so pausing one game pauses the
+/// other and unpausing either resumes both.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pause {
+    pub paused: bool,
+}
+
 /// Plugin to mod V1 camera and pose.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct State {
@@ -476,6 +484,8 @@ pub enum Message {
     Pointer(Pointer),
     #[serde(rename = "focus")]
     Focus(Focus),
+    #[serde(rename = "pause")]
+    Pause(Pause),
     #[serde(rename = "state")]
     State(State),
     #[serde(rename = "hud")]
@@ -512,6 +522,7 @@ impl Message {
             Self::InputReset(_) => "input_reset",
             Self::Pointer(_) => "pointer",
             Self::Focus(_) => "focus",
+            Self::Pause(_) => "pause",
             Self::State(_) => "state",
             Self::Hud(_) => "hud",
             Self::World(_) => "world",
@@ -544,7 +555,7 @@ impl Message {
             | Self::SectionUnload(_)
             | Self::BlockDef(_)
             | Self::Switch(_) => Some(Side::Mod),
-            Self::Ping(_) | Self::Pong(_) | Self::Error(_) | Self::Bye(_) => None,
+            Self::Ping(_) | Self::Pong(_) | Self::Pause(_) | Self::Error(_) | Self::Bye(_) => None,
         }
     }
 
@@ -574,6 +585,7 @@ impl Message {
             Self::InputReset(message) => message.validate(),
             Self::Pointer(message) => message.validate(),
             Self::Focus(message) => message.validate(),
+            Self::Pause(message) => message.validate(),
             Self::State(message) => message.validate(),
             Self::Hud(message) => message.validate(),
             Self::World(message) => message.validate(),
@@ -1060,6 +1072,12 @@ impl Focus {
     }
 }
 
+impl Pause {
+    pub fn validate(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
 impl State {
     pub fn validate(&self) -> Result<()> {
         check_seq("state.seq", self.seq)?;
@@ -1309,6 +1327,12 @@ mod tests {
                 playing: false
             })
         );
+    }
+
+    #[test]
+    fn pause_decodes() {
+        let message = decode_message(br#"{"t":"pause","paused":true}"#).unwrap();
+        assert_eq!(message, Message::Pause(Pause { paused: true }));
     }
 
     #[test]
