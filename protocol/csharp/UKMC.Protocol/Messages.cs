@@ -1350,6 +1350,265 @@ namespace UKMC.Protocol
         }
     }
 
+    /// <summary>Kinds of ULTRAKILL world object mirrored into Minecraft.</summary>
+    public enum EffectKind
+    {
+        Nail,
+        Rocket,
+        Grenade,
+        Coin,
+        Harpoon,
+        BlackHole,
+        Gasoline,
+        Blood,
+        Explosion,
+        MuzzleFlash,
+        Beam,
+
+        /// <summary>
+        /// Minotaur poison cloud. Prep work, not verified in game: a future
+        /// rule gives V1 no poison status, spawning a cloud for a poison
+        /// source instead, while lingering poison damages outright in its
+        /// radius like lava.
+        /// </summary>
+        PoisonCloud,
+    }
+
+    /// <summary>One mirrored ULTRAKILL object, in Minecraft world blocks.</summary>
+    public sealed class Effect
+    {
+        /// <summary>Matches the wire's per-message cap.</summary>
+        public const int MaxItems = 1024;
+
+        /// <summary>
+        /// Longest remaining lifetime carried for one effect: Minecraft's
+        /// default item despawn, 6000 ticks at 20 TPS.
+        /// </summary>
+        public const uint MaxTtlMs = 300000;
+
+        /// <summary>Stable for the object's lifetime, so the mod can follow it.</summary>
+        public uint Id { get; set; }
+
+        public EffectKind Kind { get; set; }
+
+        public double X { get; set; }
+
+        public double Y { get; set; }
+
+        public double Z { get; set; }
+
+        /// <summary>Rotation quaternion `[x, y, z, w]`.</summary>
+        public float Rx { get; set; }
+
+        public float Ry { get; set; }
+
+        public float Rz { get; set; }
+
+        public float Rw { get; set; }
+
+        public float Vx { get; set; }
+
+        public float Vy { get; set; }
+
+        public float Vz { get; set; }
+
+        public float Scale { get; set; }
+
+        /// <summary>Remaining lifetime, 0 when the object persists until destroyed.</summary>
+        public uint TtlMs { get; set; }
+
+        /// <summary>The object has come to rest, such as a nail in a wall.</summary>
+        public bool Stuck { get; set; }
+
+        public static EffectKind? ParseKind(string text)
+        {
+            switch (text)
+            {
+                case "nail": return EffectKind.Nail;
+                case "rocket": return EffectKind.Rocket;
+                case "grenade": return EffectKind.Grenade;
+                case "coin": return EffectKind.Coin;
+                case "harpoon": return EffectKind.Harpoon;
+                case "black_hole": return EffectKind.BlackHole;
+                case "gasoline": return EffectKind.Gasoline;
+                case "blood": return EffectKind.Blood;
+                case "explosion": return EffectKind.Explosion;
+                case "muzzle_flash": return EffectKind.MuzzleFlash;
+                case "beam": return EffectKind.Beam;
+                case "poison_cloud": return EffectKind.PoisonCloud;
+                default: return null;
+            }
+        }
+
+        public static string KindName(EffectKind kind)
+        {
+            switch (kind)
+            {
+                case EffectKind.Nail: return "nail";
+                case EffectKind.Rocket: return "rocket";
+                case EffectKind.Grenade: return "grenade";
+                case EffectKind.Coin: return "coin";
+                case EffectKind.Harpoon: return "harpoon";
+                case EffectKind.BlackHole: return "black_hole";
+                case EffectKind.Gasoline: return "gasoline";
+                case EffectKind.Blood: return "blood";
+                case EffectKind.Explosion: return "explosion";
+                case EffectKind.MuzzleFlash: return "muzzle_flash";
+                case EffectKind.Beam: return "beam";
+                case EffectKind.PoisonCloud: return "poison_cloud";
+                default: throw new ArgumentOutOfRangeException("kind");
+            }
+        }
+
+        public static Effect FromJson(JsonObject obj, int index)
+        {
+            string path = "effects.items[" + index + "]";
+            var effect = new Effect();
+            effect.Id = JsonRead.U32Field(obj, path + ".id", "id");
+            effect.Kind = JsonRead.EnumField(obj, path + ".kind", "kind", ParseKind);
+            effect.X = JsonRead.NumberField(obj, path + ".x", "x").DoubleValue;
+            effect.Y = JsonRead.NumberField(obj, path + ".y", "y").DoubleValue;
+            effect.Z = JsonRead.NumberField(obj, path + ".z", "z").DoubleValue;
+            effect.Rx = JsonRead.F32Field(obj, path + ".rx", "rx");
+            effect.Ry = JsonRead.F32Field(obj, path + ".ry", "ry");
+            effect.Rz = JsonRead.F32Field(obj, path + ".rz", "rz");
+            effect.Rw = JsonRead.F32Field(obj, path + ".rw", "rw");
+            effect.Vx = JsonRead.F32Field(obj, path + ".vx", "vx");
+            effect.Vy = JsonRead.F32Field(obj, path + ".vy", "vy");
+            effect.Vz = JsonRead.F32Field(obj, path + ".vz", "vz");
+            effect.Scale = JsonRead.F32Field(obj, path + ".scale", "scale");
+            effect.TtlMs = JsonRead.U32Field(obj, path + ".ttl_ms", "ttl_ms");
+            effect.Stuck = JsonRead.BoolField(obj, path + ".stuck", "stuck");
+            return effect;
+        }
+
+        public JsonObject ToJson()
+        {
+            var obj = new JsonObject();
+            obj.Add("id", JsonNumber.From((long)Id));
+            obj.Add("kind", new JsonString(KindName(Kind)));
+            obj.Add("x", JsonNumber.From(X));
+            obj.Add("y", JsonNumber.From(Y));
+            obj.Add("z", JsonNumber.From(Z));
+            obj.Add("rx", JsonNumber.From(Rx));
+            obj.Add("ry", JsonNumber.From(Ry));
+            obj.Add("rz", JsonNumber.From(Rz));
+            obj.Add("rw", JsonNumber.From(Rw));
+            obj.Add("vx", JsonNumber.From(Vx));
+            obj.Add("vy", JsonNumber.From(Vy));
+            obj.Add("vz", JsonNumber.From(Vz));
+            obj.Add("scale", JsonNumber.From(Scale));
+            obj.Add("ttl_ms", JsonNumber.From((long)TtlMs));
+            obj.Add("stuck", new JsonBool(Stuck));
+            return obj;
+        }
+
+        public void Validate(int index)
+        {
+            string path = "effects.items[" + index + "]";
+            Check.NonZero(path + ".id", Id);
+            Check.F64(path + ".x", X, -30000000.0, 30000000.0);
+            Check.F64(path + ".y", Y, -30000000.0, 30000000.0);
+            Check.F64(path + ".z", Z, -30000000.0, 30000000.0);
+            Check.F32(path + ".rx", Rx, -1f, 1f);
+            Check.F32(path + ".ry", Ry, -1f, 1f);
+            Check.F32(path + ".rz", Rz, -1f, 1f);
+            Check.F32(path + ".rw", Rw, -1f, 1f);
+            Check.F32(path + ".vx", Vx, -10000f, 10000f);
+            Check.F32(path + ".vy", Vy, -10000f, 10000f);
+            Check.F32(path + ".vz", Vz, -10000f, 10000f);
+            Check.F32(path + ".scale", Scale, 0.001f, 100f);
+            if (TtlMs > MaxTtlMs)
+            {
+                throw ProtocolException.BadMessage(
+                    path + ".ttl_ms: " + TtlMs + " above " + MaxTtlMs);
+            }
+        }
+    }
+
+    /// <summary>Plugin to mod, the ULTRAKILL world objects to mirror this instant.</summary>
+    public sealed class Effects : Message
+    {
+        public ulong Seq { get; set; }
+
+        public uint WorldId { get; set; }
+
+        public List<Effect> Items { get; set; }
+
+        public override string TypeName
+        {
+            get { return "effects"; }
+        }
+
+        public override MessageSide? Sender
+        {
+            get { return MessageSide.Plugin; }
+        }
+
+        public static Effects FromJson(JsonObject obj)
+        {
+            var message = new Effects();
+            message.Seq = JsonRead.U64Field(obj, "effects.seq", "seq");
+            message.WorldId = JsonRead.U32Field(obj, "effects.world_id", "world_id");
+            JsonValue value = JsonRead.Required(obj, "effects.items", "items");
+            var array = value as JsonArray;
+            if (array == null)
+            {
+                throw ProtocolException.BadMessage("effects.items: expected an array");
+            }
+            var items = new List<Effect>();
+            for (int index = 0; index < array.Count; index++)
+            {
+                var entry = array[index] as JsonObject;
+                if (entry == null)
+                {
+                    throw ProtocolException.BadMessage(
+                        "effects.items[" + index + "]: expected an object");
+                }
+                items.Add(Effect.FromJson(entry, index));
+            }
+            message.Items = items;
+            return message;
+        }
+
+        public override JsonObject ToJson()
+        {
+            var obj = new JsonObject();
+            obj.Add("t", new JsonString(TypeName));
+            obj.Add("seq", JsonNumber.From(Seq));
+            obj.Add("world_id", JsonNumber.From((long)WorldId));
+            var items = new JsonArray();
+            foreach (Effect effect in Items)
+            {
+                items.Add(effect.ToJson());
+            }
+            obj.Add("items", items);
+            return obj;
+        }
+
+        public override void Validate()
+        {
+            Check.Seq("effects.seq", Seq);
+            Check.NonZero("effects.world_id", WorldId);
+            if (Items.Count > Effect.MaxItems)
+            {
+                throw ProtocolException.MessageTooLarge(
+                    "effects.items: " + Items.Count + " entries, maximum " + Effect.MaxItems);
+            }
+            var ids = new HashSet<uint>();
+            for (int index = 0; index < Items.Count; index++)
+            {
+                Effect effect = Items[index];
+                effect.Validate(index);
+                if (!ids.Add(effect.Id))
+                {
+                    throw ProtocolException.BadMessage(
+                        "effects.items: id " + effect.Id + " appears twice");
+                }
+            }
+        }
+    }
+
     /// <summary>Mod to plugin, open or replace the world.</summary>
     public sealed class World : Message
     {
@@ -1466,6 +1725,9 @@ namespace UKMC.Protocol
         /// <summary>Normalized sky light at the player.</summary>
         public float SkyLight { get; set; }
 
+        /// <summary>Normalized block light at the player, absent when unreadable.</summary>
+        public float? BlockLight { get; set; }
+
         /// <summary>Optional measured Horizon render rate in frames per second.</summary>
         public ushort? RenderFps { get; set; }
 
@@ -1486,6 +1748,7 @@ namespace UKMC.Protocol
             message.Pos = JsonRead.F64Array(obj, "player.pos", "pos", 3);
             message.Rot = JsonRead.F32Array(obj, "player.rot", "rot", 2);
             message.SkyLight = JsonRead.F32Field(obj, "player.sky_light", "sky_light");
+            message.BlockLight = JsonRead.OptionalF32Field(obj, "player.block_light", "block_light");
             if (obj.ContainsKey("render_fps"))
             {
                 message.RenderFps = JsonRead.U16Field(obj, "player.render_fps", "render_fps");
@@ -1501,6 +1764,10 @@ namespace UKMC.Protocol
             obj.Add("pos", State.DoubleArray(Pos));
             obj.Add("rot", State.FloatArray(Rot));
             obj.Add("sky_light", JsonNumber.From(SkyLight));
+            if (BlockLight.HasValue)
+            {
+                obj.Add("block_light", JsonNumber.From(BlockLight.Value));
+            }
             if (RenderFps.HasValue)
             {
                 obj.Add("render_fps", JsonNumber.From((long)RenderFps.Value));
@@ -1515,6 +1782,10 @@ namespace UKMC.Protocol
             Check.F32("player.rot[0]", Rot[0], -180f, 180f);
             Check.F32("player.rot[1]", Rot[1], -90f, 90f);
             Check.F32("player.sky_light", SkyLight, 0f, 1f);
+            if (BlockLight.HasValue)
+            {
+                Check.F32("player.block_light", BlockLight.Value, 0f, 1f);
+            }
             if (RenderFps.HasValue && (RenderFps.Value < 1 || RenderFps.Value > 1000))
             {
                 throw ProtocolException.BadMessage(

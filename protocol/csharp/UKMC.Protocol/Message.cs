@@ -22,7 +22,7 @@ namespace UKMC.Protocol
     /// <summary>One JSON control message.</summary>
     public abstract class Message
     {
-        /// <summary>Every JSON message type name in version 1.</summary>
+        /// <summary>Every JSON message type name in versions 1 and 2.</summary>
         public static readonly string[] MessageTypes =
         {
             "hello",
@@ -40,6 +40,7 @@ namespace UKMC.Protocol
             "pause",
             "state",
             "hud",
+            "effects",
             "world",
             "world_close",
             "player",
@@ -141,6 +142,7 @@ namespace UKMC.Protocol
                 case "pause": return Pause.FromJson(obj);
                 case "state": return State.FromJson(obj);
                 case "hud": return Hud.FromJson(obj);
+                case "effects": return Effects.FromJson(obj);
                 case "world": return World.FromJson(obj);
                 case "world_close": return WorldClose.FromJson(obj);
                 case "player": return Player.FromJson(obj);

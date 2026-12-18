@@ -32,13 +32,16 @@ namespace UKMC.Plugin
         public const ushort ProtocolMin = 1;
 
         /// <summary>Highest protocol version this client speaks.</summary>
-        public const ushort ProtocolMax = 1;
+        public const ushort ProtocolMax = 2;
 
         /// <summary>Minimum gap between `state` messages (0 = every frame).</summary>
         public const int StateIntervalMs = 0;
 
         /// <summary>Minimum gap between `hud` messages.</summary>
         public const int HudIntervalMs = 250;
+
+        /// <summary>Minimum gap between `effects` messages.</summary>
+        public const int EffectsIntervalMs = 100;
 
         private readonly PluginOptions options;
         private readonly IInputFeeder feeder;
@@ -75,15 +78,19 @@ namespace UKMC.Plugin
         private long lastInputSeq;
         private long statesSent;
         private long hudsSent;
+        private long effectsSent;
         private ulong stateSeq;
         private ulong hudSeq;
+        private ulong effectsSeq;
         private long nextStateMs;
         private long nextHudMs;
+        private long nextEffectsMs;
         private long nextReadErrorMs;
         private int timeoutMs = PluginOptions.DefaultHandshakeTimeoutMs;
         private int heartbeatMs = 1000;
         private int delayMs;
         private volatile string closeReason = "";
+        private volatile int negotiatedProtocol;
         private bool useTcpFallback;
         private bool disposed;
 
@@ -242,6 +249,7 @@ namespace UKMC.Plugin
             {
                 this.SendState(world, now);
                 this.SendHud(now);
+                this.SendEffects(now);
             }
 
             this.FlushTcpFrame();
@@ -362,6 +370,66 @@ namespace UKMC.Plugin
             hud.Seq = this.hudSeq;
             this.Send(hud);
             Interlocked.Increment(ref this.hudsSent);
+        }
+
+        private void SendEffects(long now)
+        {
+            if (now < this.nextEffectsMs)
+            {
+                return;
+            }
+
+            this.nextEffectsMs = now + EffectsIntervalMs;
+            if (!this.v1Mode)
+            {
+                return;
+            }
+
+            // Effects are a version 2 message: a version 1 peer links fine
+            // and simply never receives them.
+            if (this.negotiatedProtocol < 2)
+            {
+                return;
+            }
+
+            Effects effects;
+            try
+            {
+                effects = this.listener.ReadEffects(this.effectsSeq + 1);
+            }
+            catch (Exception error)
+            {
+                this.LogReadFailure("effects read failed: " + error.Message, now);
+                return;
+            }
+
+            if (effects == null)
+            {
+                return;
+            }
+
+            this.effectsSeq++;
+            effects.Seq = this.effectsSeq;
+            try
+            {
+                lock (this.writeGate)
+                {
+                    if (this.records != null)
+                    {
+                        this.records.WriteRaw(Record.Encode(
+                            RecordKind.Effects,
+                            EffectsRecord.Encode(effects),
+                            RecordContext.Control()));
+                    }
+                }
+            }
+            catch (Exception error)
+            {
+                this.LogReadFailure("effects send failed: " + error.Message, now);
+                return;
+            }
+
+            Interlocked.Increment(ref this.effectsSent);
         }
 
         private void LogReadFailure(string text, long now)
@@ -498,6 +566,8 @@ namespace UKMC.Plugin
                     "welcome protocol " + welcome.Protocol + " is outside the shared range");
             }
 
+            this.negotiatedProtocol = welcome.Protocol;
+
             if (welcome.Transport != requested)
             {
                 this.SendError(
@@ -569,9 +639,11 @@ namespace UKMC.Plugin
             this.worldId = 0;
             this.stateSeq = 0;
             this.hudSeq = 0;
+            this.effectsSeq = 0;
             this.lastInputSeq = 0;
             this.nextStateMs = 0;
             this.nextHudMs = 0;
+            this.nextEffectsMs = 0;
             this.v1Mode = false;
             this.closed = false;
             this.delayMs = this.options.ReconnectDelayMs;

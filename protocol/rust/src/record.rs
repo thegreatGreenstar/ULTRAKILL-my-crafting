@@ -51,6 +51,7 @@ pub enum RecordKind {
     Json = 1,
     Section = 2,
     Frame = 3,
+    Effects = 4,
 }
 
 impl RecordKind {
@@ -59,6 +60,7 @@ impl RecordKind {
             1 => Some(Self::Json),
             2 => Some(Self::Section),
             3 => Some(Self::Frame),
+            4 => Some(Self::Effects),
             _ => None,
         }
     }
@@ -72,6 +74,7 @@ impl RecordKind {
             Self::Json => "json",
             Self::Section => "section",
             Self::Frame => "frame",
+            Self::Effects => "effects",
         }
     }
 
@@ -133,6 +136,20 @@ impl RecordKind {
                     )));
                 }
             }
+            Self::Effects => {
+                if length < crate::effect_record::EFFECTS_HEADER_SIZE {
+                    return Err(ProtocolError::bad_record(format!(
+                        "effects payload is {length} bytes, minimum {}",
+                        crate::effect_record::EFFECTS_HEADER_SIZE
+                    )));
+                }
+                if length > crate::effect_record::MAX_EFFECTS_PAYLOAD {
+                    return Err(ProtocolError::message_too_large(format!(
+                        "effects payload is {length} bytes, maximum {}",
+                        crate::effect_record::MAX_EFFECTS_PAYLOAD
+                    )));
+                }
+            }
         }
         Ok(())
     }
@@ -169,7 +186,7 @@ impl RecordHeader {
             return Err(ProtocolError::bad_record("record magic is not UKMC"));
         }
         let kind = RecordKind::from_u8(bytes[4]).ok_or_else(|| {
-            ProtocolError::bad_record(format!("record kind {} is not 1, 2 or 3", bytes[4]))
+            ProtocolError::bad_record(format!("record kind {} is not 1 to 4", bytes[4]))
         })?;
         if bytes[5] != 0 {
             return Err(ProtocolError::bad_record(format!(

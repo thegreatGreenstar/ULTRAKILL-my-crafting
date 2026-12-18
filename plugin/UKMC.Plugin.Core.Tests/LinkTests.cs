@@ -215,7 +215,7 @@ internal static class LinkTests
             mod.ThrowIfFailed();
             Equal(ErrorCode.UnsupportedVersion, mod.Code, "error code");
             Equal((ushort)1, mod.Min, "min");
-            Equal((ushort)1, mod.Max, "max");
+            Equal((ushort)2, mod.Max, "max");
         }
     }
 
@@ -472,7 +472,7 @@ internal static class LinkTests
                     records.Write(new Welcome
                     {
                         Side = "horizon",
-                        Protocol = 2,
+                        Protocol = 3,
                         Session = Session,
                         Transport = Transport.Tcp,
                         Frame = new FrameDescriptor

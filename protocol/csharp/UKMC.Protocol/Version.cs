@@ -9,8 +9,14 @@ namespace UKMC.Protocol
     /// <summary>An inclusive supported version range.</summary>
     public sealed class VersionRange
     {
-        /// <summary>The only protocol version defined by this library.</summary>
-        public const ushort ProtocolVersion = 1;
+        /// <summary>The lowest protocol version this library speaks.</summary>
+        public const ushort ProtocolMin = 1;
+
+        /// <summary>
+        /// The highest protocol version this library speaks. Version 2 adds
+        /// the world effect mirror; a peer that only speaks 1 still links.
+        /// </summary>
+        public const ushort ProtocolVersion = 2;
 
         public ushort Min { get; private set; }
 
@@ -22,10 +28,10 @@ namespace UKMC.Protocol
             Max = max;
         }
 
-        /// <summary>The single-version range 1..=1.</summary>
+        /// <summary>The range 1..=2.</summary>
         public static VersionRange Default
         {
-            get { return new VersionRange(ProtocolVersion, ProtocolVersion); }
+            get { return new VersionRange(ProtocolMin, ProtocolVersion); }
         }
 
         /// <summary>

@@ -53,6 +53,7 @@ namespace UKMC.Protocol.Tests
                 }
                 Console.WriteLine(file + ": " + cases.Count + " cases");
             }
+            EffectsRecordRoundTrip();
             if (_failures == 0)
             {
                 Console.WriteLine("all fixture cases pass");
@@ -60,6 +61,60 @@ namespace UKMC.Protocol.Tests
             }
             Console.WriteLine(_failures + " fixture cases failed");
             return 1;
+        }
+
+        /// <summary>The binary effects record round-trips and keeps its fields.</summary>
+        private static void EffectsRecordRoundTrip()
+        {
+            try
+            {
+                var effects = new Effects
+                {
+                    Seq = 7,
+                    WorldId = 3,
+                    Items = new List<Effect>
+                    {
+                        new Effect
+                        {
+                            Id = 1,
+                            Kind = EffectKind.Nail,
+                            X = 1.5,
+                            Y = -64.25,
+                            Z = 200.0,
+                            Rw = 1f,
+                            Scale = 1f,
+                            TtlMs = 8000,
+                            Stuck = true,
+                        },
+                        new Effect
+                        {
+                            Id = 2,
+                            Kind = EffectKind.PoisonCloud,
+                            Rw = 1f,
+                            Scale = 2f,
+                        },
+                    },
+                };
+                byte[] bytes = EffectsRecord.Encode(effects);
+                Effects back = EffectsRecord.Decode(bytes);
+                if (back.Seq != 7
+                    || back.WorldId != 3
+                    || back.Items.Count != 2
+                    || back.Items[0].Kind != EffectKind.Nail
+                    || !back.Items[0].Stuck
+                    || back.Items[0].TtlMs != 8000
+                    || back.Items[0].Y != -64.25
+                    || back.Items[1].Kind != EffectKind.PoisonCloud)
+                {
+                    throw new Exception("effects record did not round-trip");
+                }
+            }
+            catch (Exception error)
+            {
+                Fail("effects record round-trips", "no exception", error.ToString());
+                return;
+            }
+            Console.WriteLine("effects record round-trips");
         }
 
         private static void RunCase(JsonObject testCase)

@@ -94,6 +94,24 @@ namespace UKMC.Plugin.BepInEx
         private static UnityEngine.Camera hiddenMainCam;
         private static int savedMainCamMask;
         private static UnityEngine.CameraClearFlags savedMainCamClear;
+
+        /// <summary>
+        /// The Main Camera's culling mask, including the mask saved while the
+        /// camera is hidden in V1 mode. The picture capture copies it.
+        /// </summary>
+        internal static int MainCameraCullingMask
+        {
+            get
+            {
+                if (hiddenMainCam != null)
+                {
+                    return savedMainCamMask;
+                }
+
+                CameraController controller = MonoSingleton<CameraController>.Instance;
+                return controller != null && controller.cam != null ? controller.cam.cullingMask : 0;
+            }
+        }
         private static readonly System.Diagnostics.Stopwatch PerfClock = System.Diagnostics.Stopwatch.StartNew();
         private static long perfWindowStartMs;
         private static long perfLastFrameMs;
@@ -360,7 +378,7 @@ namespace UKMC.Plugin.BepInEx
                     blockWorld != null ? blockWorld.HorizonRenderFps : 0);
                 SyncHiddenMainCamera(link.V1Mode && link.Focus.Focused);
             }
-            UnityFrameSource.Ensure(link);
+            UnityFrameSource.Ensure(link, blockWorld);
             AutoPlay();
             DropTest();
             if (blockWorld != null)

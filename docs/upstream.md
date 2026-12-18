@@ -8,6 +8,7 @@
 * [How the two halves fit](#how-the-two-halves-fit)
 * [Wire protocol](#wire-protocol)
 * [Picture path](#picture-path)
+* [World effects](#world-effects)
 * [Gameplay features](#gameplay-features)
 * [Underwater and lava](#underwater-and-lava)
 * [Linux in upstream](#linux-in-upstream)
@@ -60,6 +61,17 @@ Documented stages from the upstream how-it-works page [UKP-HOW]:
 ## Picture path
 
 The plugin writes rendered frames into Win32 named shared memory `Local\UKPassthroughFrame`, magic `UKPF` version 4, with three slots and RGBA plus stain and oil planes in premultiplied form. The Fabric mod maps that memory with `CreateFileMappingW` and `MapViewOfFile` through Java's foreign function API, tracks a frame number for sync, and draws the picture with a custom fragment shader `ultrakill_picture.fsh` [UKP-HOW]. This is the main Windows-only part of the mod.
+
+## World effects
+
+Upstream does not mirror ULTRAKILL's visual effects as Minecraft particles or entities. ULTRAKILL keeps drawing its own effects, and the link carries the things Minecraft must actually simulate, plus two screen-space planes [UKP]:
+
+* **Blood and gore.** Gore stays ULTRAKILL's own `BloodsplatterManager` output on the mob stand-in. The blood *stains* are redrawn by the plugin into an R8 plane and composited into Minecraft's frame, with a depth mask so blood behind a mob is hidden. Gasoline on the ground uses the same path as an RGBA plane at half picture size, and gasoline on a mob is an `oil` message that tints its Minecraft model.
+* **Fire.** Burning gasoline positions go to Minecraft as `fire`, and hot blocks near V1 come back as `hot` to ignite gasoline. Explosions deliberately do not send ignition.
+* **Explosions, slams and shatters.** These are world events, not visuals: `boom` carries a position, radius and kind, and Minecraft runs a real server explosion with custom block-breaking and damage rules; `slam` and `shatter` break glass and ice and crack soft blocks. The changed blocks stream back into V1's collision. Minecraft's fireball and bang are already in the player's picture, so no particles or sound are mirrored.
+* **Projectiles and enemies.** `shots` and the enemy messages keep gameplay objects in step between the games (Minecraft projectiles in ULTRAKILL and enemy stand-ins in Minecraft), not ULTRAKILL's projectile visuals.
+
+The lesson for us is that upstream splits effects into *display* (planes and ULTRAKILL's own drawing) and *world consequence* (blocks broken, entities hurt). Our direction differs on display: the maintainer wants the weaponry and effects drawn by Minecraft's renderer so shader packs, ray tracing and global illumination apply, which a screen-space plane cannot do.
 
 ## Gameplay features
 

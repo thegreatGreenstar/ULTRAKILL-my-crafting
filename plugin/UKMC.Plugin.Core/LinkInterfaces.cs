@@ -100,6 +100,15 @@ namespace UKMC.Plugin
         {
         }
 
+        /// <summary>
+        /// The ULTRAKILL world objects to mirror, or null when there is nothing
+        /// to send. Only asked on a link that negotiated protocol 2 or later.
+        /// </summary>
+        public virtual Effects ReadEffects(ulong seq)
+        {
+            return null;
+        }
+
         /// <summary>Window and play focus changed. The policy has already been applied.</summary>
         public virtual void OnFocus(Focus focus)
         {

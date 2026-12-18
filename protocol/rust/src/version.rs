@@ -8,8 +8,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{ProtocolError, Result};
 
-/// The only protocol version defined by this crate.
-pub const PROTOCOL_VERSION: u16 = 1;
+/// The lowest protocol version this crate speaks.
+pub const PROTOCOL_MIN: u16 = 1;
+
+/// The highest protocol version this crate speaks. Version 2 adds the world
+/// effect mirror; a peer that only speaks 1 still links and simply never
+/// receives effects.
+pub const PROTOCOL_VERSION: u16 = 2;
 
 /// An inclusive supported version range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,7 +50,7 @@ impl VersionRange {
 impl Default for VersionRange {
     fn default() -> Self {
         Self {
-            min: PROTOCOL_VERSION,
+            min: PROTOCOL_MIN,
             max: PROTOCOL_VERSION,
         }
     }
@@ -78,10 +83,10 @@ mod tests {
     }
 
     #[test]
-    fn single_version_default() {
+    fn default_range_picks_its_highest() {
         assert_eq!(
             VersionRange::default().negotiate(VersionRange::default()),
-            Some(1)
+            Some(PROTOCOL_VERSION)
         );
     }
 }

@@ -125,6 +125,7 @@ KNOWN_TYPES = frozenset(
         "pause",
         "state",
         "hud",
+        "effects",
         "world",
         "world_close",
         "player",
@@ -1007,6 +1008,56 @@ def validate_hud(obj: dict[str, Any]) -> dict[str, Any]:
     return {"seq": seq, "visible": visible}
 
 
+EFFECT_KINDS = frozenset(
+    (
+        "nail",
+        "rocket",
+        "grenade",
+        "coin",
+        "harpoon",
+        "black_hole",
+        "gasoline",
+        "blood",
+        "explosion",
+        "muzzle_flash",
+        "beam",
+        "poison_cloud",
+    )
+)
+
+
+def validate_effects(obj: dict[str, Any]) -> dict[str, Any]:
+    f = Fields(obj, "effects")
+    f.exact("t", "effects")
+    seq = f.uint("seq", 1, 9007199254740991)
+    world_id = f.uint("world_id", 1, 4294967295)
+    items = f.array("items")
+    if len(items) > 128:
+        raise bad("effects.items has more than 128 entries")
+    ids = set()
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise bad(f"effects.items[{index}] is not an object")
+        entry = Fields(item, f"effects.items[{index}]")
+        effect_id = entry.uint("id", 1, 4294967295)
+        if effect_id in ids:
+            raise bad(f"effects.items[{index}].id is a duplicate")
+        ids.add(effect_id)
+        kind = item.get("kind")
+        if kind not in EFFECT_KINDS:
+            raise bad(f"effects.items[{index}].kind is unknown")
+        for name in ("x", "y", "z"):
+            entry.number(name, -30000000, 30000000)
+        for name in ("rx", "ry", "rz", "rw"):
+            entry.number(name, -1, 1)
+        for name in ("vx", "vy", "vz"):
+            entry.number(name, -10000, 10000)
+        entry.number("scale", 0.001, 100)
+        entry.uint("ttl_ms", 0, 300000)
+        entry.boolean("stuck")
+    return {"seq": seq, "world_id": world_id}
+
+
 def validate_pointer(obj: dict[str, Any]) -> dict[str, Any]:
     f = Fields(obj, "pointer")
     f.exact("t", "pointer")
@@ -1055,6 +1106,7 @@ def validate_player(obj: dict[str, Any]) -> dict[str, Any]:
         if not math.isfinite(float(value)) or abs(float(value)) > bound:
             raise bad("player.rot entry is outside the range")
     f.number("sky_light", 0, 1)
+    f.optional_number("block_light", 0, 1)
     if "render_fps" in obj:
         f.uint("render_fps", 1, 1000)
     return {"world_id": world_id}
@@ -1268,6 +1320,7 @@ _VALIDATORS = {
     "focus": validate_focus,
     "state": validate_state,
     "hud": validate_hud,
+    "effects": validate_effects,
     "world": validate_world,
     "world_close": validate_world_close,
     "player": validate_player,

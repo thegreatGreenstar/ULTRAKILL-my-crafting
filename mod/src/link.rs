@@ -17,13 +17,13 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use ukmc_protocol::message::{
-    Bye, Error as ErrorMessage, Focus, FrameDescriptor, Hello, Hud, Message, Ping, Pong, Ready,
-    ReadyAck, State, Switch, SwitchAck, Transport, Welcome, WorldMode,
+    Bye, Effects, Error as ErrorMessage, Focus, FrameDescriptor, Hello, Hud, Message, Ping, Pong,
+    Ready, ReadyAck, State, Switch, SwitchAck, Transport, Welcome, WorldMode,
 };
 use ukmc_protocol::record::{RecordContext, RecordHeader, RecordKind};
 use ukmc_protocol::{
-    ErrorCode, PROTOCOL_VERSION, ProtocolError, Rendezvous, VersionRange, decode_message,
-    encode_message, encode_record,
+    ErrorCode, PROTOCOL_MIN, PROTOCOL_VERSION, ProtocolError, Rendezvous, VersionRange,
+    decode_effects, decode_message, encode_message, encode_record,
 };
 
 use crate::frame::{Frame, SegmentMap};
@@ -73,6 +73,9 @@ pub struct Snapshot {
     /// When `state` last arrived, so a stopped stream can go stale.
     pub state_at: Option<std::time::Instant>,
     pub hud: Option<Hud>,
+    pub effects: Option<Effects>,
+    /// When `effects` last arrived, so the renderer can extrapolate.
+    pub effects_at: Option<std::time::Instant>,
     pub requested_mode: WorldMode,
     pub acked_mode: WorldMode,
     pub switch_pending: Option<u64>,
@@ -90,6 +93,8 @@ impl Default for Snapshot {
             state: None,
             state_at: None,
             hud: None,
+            effects: None,
+            effects_at: None,
             requested_mode: WorldMode::Steve,
             acked_mode: WorldMode::Steve,
             switch_pending: None,
@@ -228,6 +233,8 @@ impl Shared {
         inner.state = None;
         inner.state_at = None;
         inner.hud = None;
+        inner.effects = None;
+        inner.effects_at = None;
         inner.status = LinkStatus::Listening { port: 0 };
     }
 
@@ -253,6 +260,22 @@ impl Shared {
             return;
         }
         inner.hud = Some(hud);
+    }
+
+    fn accept_effects(&self, effects: Effects) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.world_id != 0 && effects.world_id != inner.world_id {
+            return;
+        }
+        if inner
+            .effects
+            .as_ref()
+            .is_some_and(|old| effects.seq <= old.seq)
+        {
+            return;
+        }
+        inner.effects = Some(effects);
+        inner.effects_at = Some(Instant::now());
     }
 
     pub(crate) fn set_requested_mode(&self, mode: WorldMode) {
@@ -510,7 +533,7 @@ impl Session {
         let rendezvous = Rendezvous {
             magic: "UKMC".into(),
             version: 1,
-            protocol_min: PROTOCOL_VERSION,
+            protocol_min: PROTOCOL_MIN,
             protocol_max: PROTOCOL_VERSION,
             session: session.clone(),
             port,
@@ -604,7 +627,7 @@ impl Session {
             Err(failure) => {
                 note(&self.dir, &format!("rejected {}", failure.code.as_str()));
                 let range = (failure.code == ErrorCode::UnsupportedVersion)
-                    .then_some((PROTOCOL_VERSION, PROTOCOL_VERSION));
+                    .then_some((PROTOCOL_MIN, PROTOCOL_VERSION));
                 let _ = send_error(&mut stream, &failure, RecordContext::control(), range);
                 log::warn!(target: TARGET, "link handshake rejected: {} ({})", failure.detail, failure.code.as_str());
                 shared.fail(failure.detail);
@@ -643,13 +666,13 @@ impl Session {
         check_hello(&hello, &self.token)?;
         let range = VersionRange::new(hello.protocol_min, hello.protocol_max)
             .map_err(|error| Failure::bad_message(format!("hello range: {}", error.detail())))?;
-        let ours = VersionRange::new(PROTOCOL_VERSION, PROTOCOL_VERSION).expect("1..1 is valid");
+        let ours = VersionRange::new(PROTOCOL_MIN, PROTOCOL_VERSION).expect("1..2 is valid");
         let Some(chosen) = ours.negotiate(range) else {
             return Err(Failure::new(
                 ErrorCode::UnsupportedVersion,
                 format!(
                     "no common version: mod {}..{}, plugin {}..{}",
-                    PROTOCOL_VERSION, PROTOCOL_VERSION, hello.protocol_min, hello.protocol_max
+                    PROTOCOL_MIN, PROTOCOL_VERSION, hello.protocol_min, hello.protocol_max
                 ),
             ));
         };
@@ -895,6 +918,16 @@ impl Session {
                                     RecordKind::Section => {
                                         // Block sections belong to the world path, not this link layer.
                                     }
+                                    RecordKind::Effects => match decode_effects(&payload) {
+                                        Ok(effects) => shared.accept_effects(effects),
+                                        Err(error) => {
+                                            let failure = Failure::from(error);
+                                            let _ = send_error(stream, &failure, context, None);
+                                            shared.fail(failure.detail.clone());
+                                            log::warn!(target: TARGET, "link effects error: {}", failure.detail);
+                                            return;
+                                        }
+                                    },
                                 }
                             }
                             Ok(NextRecord::Idle) => break,
@@ -1000,6 +1033,7 @@ fn handle_json(
         }
         Message::State(state) => shared.accept_state(state),
         Message::Hud(hud) => shared.accept_hud(hud),
+        Message::Effects(effects) => shared.accept_effects(effects),
         Message::SwitchAck(ack) => shared.accept_switch_ack(ack),
         Message::Bye(bye) => {
             log::info!(target: TARGET, "link peer said bye: {}", bye.reason);

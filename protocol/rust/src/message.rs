@@ -20,8 +20,8 @@ pub const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 /// Largest number of collision boxes in one block definition.
 pub const MAX_COLLISION_BOXES: usize = 16;
 
-/// Every JSON message type name in version 1.
-pub const MESSAGE_TYPES: [&str; 22] = [
+/// Every JSON message type name in versions 1 and 2.
+pub const MESSAGE_TYPES: [&str; 23] = [
     "hello",
     "welcome",
     "ready",
@@ -37,6 +37,7 @@ pub const MESSAGE_TYPES: [&str; 22] = [
     "pause",
     "state",
     "hud",
+    "effects",
     "world",
     "world_close",
     "player",
@@ -387,6 +388,75 @@ pub struct Hud {
     pub notice: HudNotice,
 }
 
+/// Kinds of ULTRAKILL world object mirrored into Minecraft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectKind {
+    Nail,
+    Rocket,
+    Grenade,
+    Coin,
+    Harpoon,
+    BlackHole,
+    Gasoline,
+    Blood,
+    Explosion,
+    MuzzleFlash,
+    Beam,
+    /// Minotaur poison cloud. Prep work, not verified in game.
+    ///
+    /// A future rule gives V1 no poison status: a poison source (a poison
+    /// arrow, a splash potion of poison) spawns a cloud instead. Lingering
+    /// poison is the exception and deals its damage outright inside the
+    /// radius, the same way lava does.
+    PoisonCloud,
+}
+
+/// Most effects carried in one binary `effects` record.
+pub const MAX_EFFECTS: usize = 4096;
+
+/// Longest remaining lifetime carried for one effect, in milliseconds:
+/// Minecraft's default item despawn of 6000 ticks at 20 ticks per second.
+/// This bounds the wire value; the sender's real lifetime can be shorter.
+pub const MAX_EFFECT_TTL_MS: u32 = 300_000;
+
+/// One mirrored ULTRAKILL object, in Minecraft world blocks.
+///
+/// The vectors are scalars rather than arrays so an item stays inside the
+/// protocol's four-level JSON nesting limit (`items` array, item object,
+/// value).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Effect {
+    /// Stable for the object's lifetime, so the mod can follow it.
+    pub id: u32,
+    pub kind: EffectKind,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    /// Rotation quaternion `[x, y, z, w]`.
+    pub rx: f32,
+    pub ry: f32,
+    pub rz: f32,
+    pub rw: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub vz: f32,
+    pub scale: f32,
+    /// Remaining lifetime in milliseconds, 0 when the object persists until
+    /// destroyed (a stuck nail, an oil stain).
+    pub ttl_ms: u32,
+    /// The object has come to rest in the world, such as a nail in a wall.
+    pub stuck: bool,
+}
+
+/// Plugin to mod, the ULTRAKILL world objects to mirror this instant.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Effects {
+    pub seq: u64,
+    pub world_id: u32,
+    pub items: Vec<Effect>,
+}
+
 /// Mod to plugin, open or replace the world.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct World {
@@ -410,6 +480,13 @@ pub struct Player {
     pub pos: [f64; 3],
     pub rot: [f32; 2],
     pub sky_light: f32,
+    /// Normalized block light at the player, absent when the sender cannot read it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_some"
+    )]
+    pub block_light: Option<f32>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -496,6 +573,8 @@ pub enum Message {
     State(State),
     #[serde(rename = "hud")]
     Hud(Hud),
+    #[serde(rename = "effects")]
+    Effects(Effects),
     #[serde(rename = "world")]
     World(World),
     #[serde(rename = "world_close")]
@@ -531,6 +610,7 @@ impl Message {
             Self::Pause(_) => "pause",
             Self::State(_) => "state",
             Self::Hud(_) => "hud",
+            Self::Effects(_) => "effects",
             Self::World(_) => "world",
             Self::WorldClose(_) => "world_close",
             Self::Player(_) => "player",
@@ -548,6 +628,7 @@ impl Message {
             | Self::Ready(_)
             | Self::State(_)
             | Self::Hud(_)
+            | Self::Effects(_)
             | Self::SwitchAck(_) => Some(Side::Plugin),
             Self::Welcome(_)
             | Self::ReadyAck(_)
@@ -594,6 +675,7 @@ impl Message {
             Self::Pause(message) => message.validate(),
             Self::State(message) => message.validate(),
             Self::Hud(message) => message.validate(),
+            Self::Effects(message) => message.validate(),
             Self::World(message) => message.validate(),
             Self::WorldClose(message) => message.validate(),
             Self::Player(message) => message.validate(),
@@ -1146,6 +1228,58 @@ impl Hud {
     }
 }
 
+impl Effect {
+    pub fn validate(&self) -> Result<()> {
+        check_nonzero("effect.id", self.id)?;
+        check_f64("effect.x", self.x, -30_000_000.0, 30_000_000.0)?;
+        check_f64("effect.y", self.y, -30_000_000.0, 30_000_000.0)?;
+        check_f64("effect.z", self.z, -30_000_000.0, 30_000_000.0)?;
+        for (name, value) in [
+            ("rx", self.rx),
+            ("ry", self.ry),
+            ("rz", self.rz),
+            ("rw", self.rw),
+        ] {
+            check_f32(&format!("effect.{name}"), value, -1.0, 1.0)?;
+        }
+        for (name, value) in [("vx", self.vx), ("vy", self.vy), ("vz", self.vz)] {
+            check_f32(&format!("effect.{name}"), value, -10_000.0, 10_000.0)?;
+        }
+        check_f32("effect.scale", self.scale, 0.001, 100.0)?;
+        if self.ttl_ms > MAX_EFFECT_TTL_MS {
+            return Err(ProtocolError::bad_message(format!(
+                "effect.ttl_ms: {} above {}",
+                self.ttl_ms, MAX_EFFECT_TTL_MS
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl Effects {
+    pub fn validate(&self) -> Result<()> {
+        check_seq("effects.seq", self.seq)?;
+        check_nonzero("effects.world_id", self.world_id)?;
+        if self.items.len() > MAX_EFFECTS {
+            return Err(ProtocolError::message_too_large(format!(
+                "effects.items: {} entries, maximum {MAX_EFFECTS}",
+                self.items.len()
+            )));
+        }
+        let mut ids = HashSet::with_capacity(self.items.len());
+        for item in &self.items {
+            item.validate()?;
+            if !ids.insert(item.id) {
+                return Err(ProtocolError::bad_message(format!(
+                    "effects.items: id {} appears twice",
+                    item.id
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl World {
     pub fn validate(&self) -> Result<()> {
         check_nonzero("world.id", self.id)?;
@@ -1177,6 +1311,9 @@ impl Player {
         check_f32("player.rot[0]", self.rot[0], -180.0, 180.0)?;
         check_f32("player.rot[1]", self.rot[1], -90.0, 90.0)?;
         check_f32("player.sky_light", self.sky_light, 0.0, 1.0)?;
+        if let Some(block_light) = self.block_light {
+            check_f32("player.block_light", block_light, 0.0, 1.0)?;
+        }
         if let Some(fps) = self.render_fps
             && !(1..=1000).contains(&fps)
         {

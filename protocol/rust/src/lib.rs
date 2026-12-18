@@ -12,6 +12,7 @@
 //! carrying the protocol error code.
 
 pub mod constants;
+pub mod effect_record;
 pub mod error;
 pub mod frame;
 pub mod hex;
@@ -22,9 +23,10 @@ pub mod rendezvous;
 pub mod section;
 pub mod version;
 
+pub use effect_record::{EFFECT_ENTRY_SIZE, EFFECTS_HEADER_SIZE, decode_effects, encode_effects};
 pub use error::{ErrorCode, ProtocolError, Result};
 pub use message::{Message, decode_message, encode_message};
 pub use record::{Record, RecordHeader, RecordKind, decode_record, encode_record};
 pub use rendezvous::Rendezvous;
 pub use section::Section;
-pub use version::{PROTOCOL_VERSION, VersionRange};
+pub use version::{PROTOCOL_MIN, PROTOCOL_VERSION, VersionRange};

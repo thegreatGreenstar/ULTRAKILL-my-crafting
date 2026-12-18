@@ -28,6 +28,7 @@ namespace UKMC.Protocol
         Json = 1,
         Section = 2,
         Frame = 3,
+        Effects = 4,
     }
 
     /// <summary>
@@ -71,6 +72,7 @@ namespace UKMC.Protocol
                 case 1: return RecordKind.Json;
                 case 2: return RecordKind.Section;
                 case 3: return RecordKind.Frame;
+                case 4: return RecordKind.Effects;
                 default: return null;
             }
         }
@@ -82,6 +84,7 @@ namespace UKMC.Protocol
                 case RecordKind.Json: return "json";
                 case RecordKind.Section: return "section";
                 case RecordKind.Frame: return "frame";
+                case RecordKind.Effects: return "effects";
                 default: return null;
             }
         }
@@ -154,6 +157,20 @@ namespace UKMC.Protocol
                             "frame payload is " + length + " bytes, maximum " + stride);
                     }
                     break;
+                case RecordKind.Effects:
+                    if (length < EffectsRecord.HeaderSize)
+                    {
+                        throw ProtocolException.BadRecord(
+                            "effects payload is " + length + " bytes, minimum "
+                            + EffectsRecord.HeaderSize);
+                    }
+                    if (length > EffectsRecord.MaxPayload)
+                    {
+                        throw ProtocolException.MessageTooLarge(
+                            "effects payload is " + length + " bytes, maximum "
+                            + EffectsRecord.MaxPayload);
+                    }
+                    break;
                 default:
                     throw ProtocolException.BadRecord("unknown record kind");
             }
@@ -201,7 +218,7 @@ namespace UKMC.Protocol
             if (!kind.HasValue)
             {
                 throw ProtocolException.BadRecord(
-                    "record kind " + bytes[4] + " is not 1, 2 or 3");
+                    "record kind " + bytes[4] + " is not 1 to 4");
             }
             if (bytes[5] != 0)
             {

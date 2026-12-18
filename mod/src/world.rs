@@ -29,6 +29,9 @@ const PLAYER_INTERVAL: std::time::Duration = std::time::Duration::from_millis(25
 const DECLARED_MIN_SECTION: i32 = -64 / 16;
 const DECLARED_MAX_SECTION: i32 = 320 / 16;
 
+/// Cached player snapshot: position, rotation, block light and send instant.
+type LastPlayer = ([f64; 3], [f32; 2], Option<f32>, std::time::Instant);
+
 #[derive(Default)]
 pub struct Streamer {
     inner: Mutex<Inner>,
@@ -40,7 +43,9 @@ struct Inner {
     dimension: String,
     session: u64,
     player: Option<([f64; 3], [f32; 2])>,
-    last_player: Option<([f64; 3], [f32; 2], std::time::Instant)>,
+    last_player: Option<LastPlayer>,
+    /// Normalized block light at the player, sampled in the server tick.
+    block_light: Option<f32>,
     /// Payload length and hash per sent section, to skip identical resends.
     sent: HashMap<[i32; 3], (usize, u64)>,
     dirty: HashSet<[i32; 3]>,
@@ -58,6 +63,7 @@ impl Streamer {
         inner.dimension = dimension.to_owned();
         inner.player = None;
         inner.last_player = None;
+        inner.block_light = None;
         inner.sent.clear();
         inner.dirty.clear();
         inner.block_ids.clear();
@@ -71,6 +77,7 @@ impl Streamer {
         inner.dimension.clear();
         inner.player = None;
         inner.last_player = None;
+        inner.block_light = None;
         inner.sent.clear();
         inner.dirty.clear();
         inner.block_ids.clear();
@@ -122,11 +129,10 @@ impl Streamer {
             return;
         }
         let now = std::time::Instant::now();
-        if inner
-            .last_player
-            .as_ref()
-            .is_some_and(|(p, r, at)| *p == pos && *r == rot && at.elapsed() < PLAYER_INTERVAL)
-        {
+        let block_light = inner.block_light;
+        if inner.last_player.as_ref().is_some_and(|(p, r, light, at)| {
+            *p == pos && *r == rot && *light == block_light && at.elapsed() < PLAYER_INTERVAL
+        }) {
             return;
         }
         link.outbox().send(Message::Player(Player {
@@ -134,10 +140,11 @@ impl Streamer {
             pos,
             rot,
             sky_light,
+            block_light,
             render_fps: crate::measured_render_fps(),
         }));
         inner.player = Some((pos, rot));
-        inner.last_player = Some((pos, rot, now));
+        inner.last_player = Some((pos, rot, block_light, now));
     }
 
     /// Stream sections around the player. Runs in `server_tick`, where the
@@ -170,6 +177,19 @@ impl Streamer {
         let Some(level) = host.level(&dimension) else {
             return;
         };
+
+        // Minecraft's stored block light at V1's eye, 0..15 normalized. Sky
+        // light comes from the client tick's daylight value; together they
+        // are the light levels the plugin's viewmodel light follows.
+        let light_pos = [
+            pos[0].floor() as i32,
+            pos[1].floor() as i32 + 1,
+            pos[2].floor() as i32,
+        ];
+        let block_light = level
+            .brightness(&*host, LightLayer::Block, light_pos)
+            .map(|value| value.clamp(0, 15) as f32 / 15.0);
+        self.inner.lock().unwrap().block_light = block_light;
 
         // Unload what left the view, one section past the radius.
         let mut unloaded = Vec::new();

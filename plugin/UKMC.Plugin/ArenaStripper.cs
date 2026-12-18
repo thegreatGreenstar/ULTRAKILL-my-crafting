@@ -21,6 +21,7 @@ namespace UKMC.Plugin.BepInEx
     internal sealed class ArenaStripper
     {
         private readonly HashSet<Collider> disabled = new HashSet<Collider>();
+        private readonly HashSet<Renderer> disabledRenderers = new HashSet<Renderer>();
         private bool active;
         private Rigidbody playerBody;
         private CollisionDetectionMode savedDetection;
@@ -104,12 +105,22 @@ namespace UKMC.Plugin.BepInEx
                 {
                     collider.enabled = false;
                     this.disabled.Add(collider);
+                    // The static level's picture goes with its collision, so
+                    // the V1 capture shows only Minecraft's blocks and
+                    // ULTRAKILL's effects.
+                    Renderer renderer = collider.GetComponentInParent<Renderer>();
+                    if (renderer != null && renderer.enabled && this.disabledRenderers.Add(renderer))
+                    {
+                        renderer.enabled = false;
+                    }
+
                     added++;
                 }
             }
 
             UkmcPlugin.Log.LogInfo(
-                "arena swept: " + added + " newly disabled, " + this.disabled.Count + " total, V1 "
+                "arena swept: " + added + " newly disabled, " + this.disabled.Count + " colliders, "
+                + this.disabledRenderers.Count + " renderers, V1 "
                 + (v1 != null ? "present" : "missing"));
         }
 
@@ -132,7 +143,19 @@ namespace UKMC.Plugin.BepInEx
             }
 
             this.disabled.Clear();
-            UkmcPlugin.Log.LogInfo("arena restored: " + restored + " colliders");
+            int restoredRenderers = 0;
+            foreach (Renderer renderer in this.disabledRenderers)
+            {
+                if (renderer != null)
+                {
+                    renderer.enabled = true;
+                    restoredRenderers++;
+                }
+            }
+
+            this.disabledRenderers.Clear();
+            UkmcPlugin.Log.LogInfo(
+                "arena restored: " + restored + " colliders, " + restoredRenderers + " renderers");
         }
 
         private static bool IsPlayer(Collider collider, NewMovement v1)

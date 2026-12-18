@@ -14,26 +14,36 @@ namespace UKMC.Plugin.BepInEx
     /// <summary>Feeds the world messages from the link thread into the model.</summary>
     internal sealed class BlockWorldListener : LinkListener
     {
-        private readonly BlockWorld world;
+        private readonly UnityBlockWorld owner;
 
-        public BlockWorldListener(BlockWorld world)
+        public BlockWorldListener(UnityBlockWorld owner)
         {
-            this.world = world;
+            this.owner = owner;
+        }
+
+        private BlockWorld World
+        {
+            get { return this.owner.World; }
         }
 
         public override void OnWorld(World world)
         {
-            this.world.Open(world);
+            this.World.Open(world);
         }
 
         public override void OnWorldClose(WorldClose close)
         {
-            this.world.Close(close);
+            this.World.Close(close);
         }
 
         public override void OnPlayer(Player player)
         {
-            this.world.MovePlayer(player);
+            this.World.MovePlayer(player);
+        }
+
+        public override Effects ReadEffects(ulong seq)
+        {
+            return this.owner.ReadEffects(seq);
         }
 
         public override void OnPause(Pause pause)
@@ -45,17 +55,17 @@ namespace UKMC.Plugin.BepInEx
 
         public override void OnBlockDef(BlockDef block)
         {
-            this.world.Define(block);
+            this.World.Define(block);
         }
 
         public override void OnSection(byte[] payload)
         {
-            this.world.AddSection(payload);
+            this.World.AddSection(payload);
         }
 
         public override void OnSectionUnload(SectionUnload unload)
         {
-            this.world.Unload(unload);
+            this.World.Unload(unload);
         }
     }
 
@@ -75,6 +85,18 @@ namespace UKMC.Plugin.BepInEx
         public bool Anchored
         {
             get { return this.anchor.IsSet; }
+        }
+
+        /// <summary>The block and section model behind the link messages.</summary>
+        internal BlockWorld World
+        {
+            get { return this.world; }
+        }
+
+        /// <summary>One effect snapshot for the link, or null when there is nothing to mirror.</summary>
+        internal Effects ReadEffects(ulong seq)
+        {
+            return WorldEffects.Read(this, seq, this.world.WorldId);
         }
 
         /// <summary>Whether V1 is currently frozen waiting for the ground section to place.</summary>
@@ -160,7 +182,7 @@ namespace UKMC.Plugin.BepInEx
 
         public LinkListener Listener
         {
-            get { return new BlockWorldListener(this.world); }
+            get { return new BlockWorldListener(this); }
         }
 
         /// <summary>
@@ -1318,8 +1340,7 @@ namespace UKMC.Plugin.BepInEx
                 var go = new GameObject("ukmc-section " + key);
                 go.layer = EnvironmentLayer;
                 go.AddComponent<UkmcSection>();
-                MeshCollider collider = go.AddComponent<MeshCollider>();
-                collider.convex = false;
+                MeshCollider collider = go.AddComponent<MeshCollider>();                collider.convex = false;
                 // Upstream's cooking flags: fast midphase and cleaned, welded
                 // vertices make the collider cook and collide better.
                 collider.cookingOptions = MeshColliderCookingOptions.CookForFasterSimulation
@@ -1327,7 +1348,14 @@ namespace UKMC.Plugin.BepInEx
                     | MeshColliderCookingOptions.WeldColocatedVertices
                     | MeshColliderCookingOptions.UseFastMidphase;
                 var unity = new Mesh { name = go.name };
-                entry = new SectionObject(go, collider, unity);
+                MeshFilter filter = go.AddComponent<MeshFilter>();
+                filter.sharedMesh = unity;
+                MeshRenderer renderer = go.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = DepthOnly.Material();
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                renderer.receiveShadows = false;
+                renderer.enabled = false;
+                entry = new SectionObject(go, collider, unity, renderer);
                 this.objects.Add(key, entry);
             }
 
@@ -1385,6 +1413,21 @@ namespace UKMC.Plugin.BepInEx
                 UnityEngine.Object.Destroy(entry.Go);
                 UnityEngine.Object.Destroy(entry.Mesh);
                 this.objects.Remove(key);
+            }
+        }
+
+        /// <summary>
+        /// Draw the streamed Minecraft sections as depth-only occluders while
+        /// the V1 picture is captured, and stop after. Main thread only.
+        /// </summary>
+        internal void SetOccluders(bool on)
+        {
+            foreach (SectionObject entry in this.objects.Values)
+            {
+                if (entry.Renderer != null)
+                {
+                    entry.Renderer.enabled = on;
+                }
             }
         }
 
@@ -1446,11 +1489,12 @@ namespace UKMC.Plugin.BepInEx
 
         private sealed class SectionObject
         {
-            public SectionObject(GameObject go, MeshCollider collider, Mesh mesh)
+            public SectionObject(GameObject go, MeshCollider collider, Mesh mesh, Renderer renderer)
             {
                 this.Go = go;
                 this.Collider = collider;
                 this.Mesh = mesh;
+                this.Renderer = renderer;
             }
 
             public GameObject Go { get; }
@@ -1458,6 +1502,9 @@ namespace UKMC.Plugin.BepInEx
             public MeshCollider Collider { get; }
 
             public Mesh Mesh { get; }
+
+            /// <summary>Depth-only occluder used by the V1 picture capture.</summary>
+            public Renderer Renderer { get; }
         }
     }
 }

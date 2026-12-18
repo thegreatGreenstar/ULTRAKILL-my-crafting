@@ -239,6 +239,66 @@ HUD = {
     "notice": {"text": "", "ttl_ms": 0},
 }
 HUD_VITALS = {**HUD, "stamina": 0.75, "hard_damage": 20.0}
+EFFECTS = {
+    "t": "effects",
+    "seq": 12,
+    "world_id": 3,
+    "items": [
+        {
+            "id": 101,
+            "kind": "nail",
+            "x": 1.5,
+            "y": -64.0,
+            "z": 200.5,
+            "rx": 0.0,
+            "ry": 0.0,
+            "rz": 0.0,
+            "rw": 1.0,
+            "vx": 0.0,
+            "vy": 0.0,
+            "vz": 0.0,
+            "scale": 1.0,
+            "ttl_ms": 0,
+            "stuck": True,
+        },
+        {
+            "id": 102,
+            "kind": "rocket",
+            "x": 1.0,
+            "y": -63.5,
+            "z": 205.0,
+            "rx": 0.0,
+            "ry": 0.7071068,
+            "rz": 0.0,
+            "rw": 0.7071068,
+            "vx": 0.0,
+            "vy": 4.0,
+            "vz": -30.0,
+            "scale": 1.0,
+            "ttl_ms": 8000,
+            "stuck": False,
+        },
+        {
+            "id": 103,
+            "kind": "gasoline",
+            "x": 2.25,
+            "y": -65.0,
+            "z": 198.0,
+            "rx": 0.0,
+            "ry": 0.0,
+            "rz": 0.0,
+            "rw": 1.0,
+            "vx": 0.0,
+            "vy": 0.0,
+            "vz": 0.0,
+            "scale": 1.5,
+            "ttl_ms": 0,
+            "stuck": True,
+        },
+    ],
+}
+EFFECTS_DUPLICATE_ID = copy.deepcopy(EFFECTS)
+EFFECTS_DUPLICATE_ID["items"][1]["id"] = 101
 WORLD = {
     "t": "world",
     "id": 3,
@@ -255,6 +315,7 @@ PLAYER = {
     "rot": [45.0, -10.0],
     "sky_light": 0.5,
 }
+PLAYER_BLOCK_LIGHT = {**PLAYER, "block_light": 0.25}
 SECTION_UNLOAD = {"t": "section_unload", "world_id": 3, "sections": [[0, 0, 0], [-1, 2, 3]]}
 BLOCK_DEF = {"t": "block_def", "id": 5, "name": "minecraft:stone", "solid": True, "shape": "cube"}
 BLOCK_DEF_BOXES = {
@@ -308,9 +369,12 @@ def json_cases():
     valid("state", STATE)
     valid("hud", HUD)
     valid("hud/vitals", HUD_VITALS)
+    valid("effects", EFFECTS)
+    invalid("effects/duplicate-id", EFFECTS_DUPLICATE_ID, "bad_message", why="effect ids are unique")
     valid("world", WORLD)
     valid("world_close", WORLD_CLOSE)
     valid("player", PLAYER)
+    valid("player/block-light", PLAYER_BLOCK_LIGHT)
     valid("section_unload", SECTION_UNLOAD)
     valid("block_def", BLOCK_DEF)
     valid("switch", SWITCH)
@@ -608,7 +672,7 @@ def record_cases():
             **tcp,
         ),
         case("record/bad-magic", "record", False, record(1, focus, magic=b"UKMX"), error="bad_record"),
-        case("record/bad-kind", "record", False, record(4, focus), error="bad_record"),
+        case("record/bad-kind", "record", False, record(5, focus), error="bad_record"),
         case("record/nonzero-flags", "record", False, record(1, focus, flags=1), error="bad_record"),
         case("record/nonzero-reserved", "record", False, record(1, focus, reserved=1), error="bad_record"),
         case("record/json-oversize", "record", False, record(1, b" " * 16385), error="message_too_large"),

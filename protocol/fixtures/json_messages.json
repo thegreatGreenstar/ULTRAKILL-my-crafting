@@ -114,6 +114,20 @@
     "payload_text": "{\"arm\":\"Feedbacker\",\"hard_damage\":20.0,\"health\":100.0,\"max_health\":100.0,\"notice\":{\"text\":\"\",\"ttl_ms\":0},\"parry\":{\"warning\":false,\"window_ms\":0},\"seq\":5,\"stamina\":0.75,\"style\":{\"meter\":0.5,\"rank\":\"S\",\"score\":1234},\"t\":\"hud\",\"visible\":true,\"weapon\":{\"alt\":false,\"ammo\":6,\"max_ammo\":6,\"name\":\"Revolver\",\"slot\":1,\"variation\":0}}"
   },
   {
+    "name": "effects",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"items\":[{\"id\":101,\"kind\":\"nail\",\"rw\":1.0,\"rx\":0.0,\"ry\":0.0,\"rz\":0.0,\"scale\":1.0,\"stuck\":true,\"ttl_ms\":0,\"vx\":0.0,\"vy\":0.0,\"vz\":0.0,\"x\":1.5,\"y\":-64.0,\"z\":200.5},{\"id\":102,\"kind\":\"rocket\",\"rw\":0.7071068,\"rx\":0.0,\"ry\":0.7071068,\"rz\":0.0,\"scale\":1.0,\"stuck\":false,\"ttl_ms\":8000,\"vx\":0.0,\"vy\":4.0,\"vz\":-30.0,\"x\":1.0,\"y\":-63.5,\"z\":205.0},{\"id\":103,\"kind\":\"gasoline\",\"rw\":1.0,\"rx\":0.0,\"ry\":0.0,\"rz\":0.0,\"scale\":1.5,\"stuck\":true,\"ttl_ms\":0,\"vx\":0.0,\"vy\":0.0,\"vz\":0.0,\"x\":2.25,\"y\":-65.0,\"z\":198.0}],\"seq\":12,\"t\":\"effects\",\"world_id\":3}"
+  },
+  {
+    "name": "effects/duplicate-id",
+    "type": "json",
+    "valid": false,
+    "payload_text": "{\"items\":[{\"id\":101,\"kind\":\"nail\",\"rw\":1.0,\"rx\":0.0,\"ry\":0.0,\"rz\":0.0,\"scale\":1.0,\"stuck\":true,\"ttl_ms\":0,\"vx\":0.0,\"vy\":0.0,\"vz\":0.0,\"x\":1.5,\"y\":-64.0,\"z\":200.5},{\"id\":101,\"kind\":\"rocket\",\"rw\":0.7071068,\"rx\":0.0,\"ry\":0.7071068,\"rz\":0.0,\"scale\":1.0,\"stuck\":false,\"ttl_ms\":8000,\"vx\":0.0,\"vy\":4.0,\"vz\":-30.0,\"x\":1.0,\"y\":-63.5,\"z\":205.0},{\"id\":103,\"kind\":\"gasoline\",\"rw\":1.0,\"rx\":0.0,\"ry\":0.0,\"rz\":0.0,\"scale\":1.5,\"stuck\":true,\"ttl_ms\":0,\"vx\":0.0,\"vy\":0.0,\"vz\":0.0,\"x\":2.25,\"y\":-65.0,\"z\":198.0}],\"seq\":12,\"t\":\"effects\",\"world_id\":3}",
+    "error": "bad_message",
+    "why": "effect ids are unique"
+  },
+  {
     "name": "world",
     "type": "json",
     "valid": true,
@@ -130,6 +144,12 @@
     "type": "json",
     "valid": true,
     "payload_text": "{\"pos\":[1.0,2.0,3.0],\"rot\":[45.0,-10.0],\"sky_light\":0.5,\"t\":\"player\",\"world_id\":3}"
+  },
+  {
+    "name": "player/block-light",
+    "type": "json",
+    "valid": true,
+    "payload_text": "{\"block_light\":0.25,\"pos\":[1.0,2.0,3.0],\"rot\":[45.0,-10.0],\"sky_light\":0.5,\"t\":\"player\",\"world_id\":3}"
   },
   {
     "name": "section_unload",

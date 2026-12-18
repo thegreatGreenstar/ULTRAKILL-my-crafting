@@ -82,6 +82,7 @@ internal static class Program
         FrameTests.Register(Run);
         FocusTests.Register(Run);
         MoveWatchTests.Register(Run);
+        ViewmodelLightTests.Register(Run);
         LinkTests.Register(Run);
 
         Console.WriteLine(failures == 0
@@ -108,7 +109,7 @@ internal static class Program
     {
         Equal("dev.ukmc.ultrakill", PluginIdentity.Id, "id");
         Equal(PluginIdentity.Id.ToLowerInvariant(), PluginIdentity.Id, "id is lowercase");
-        Equal("1..1", PluginIdentity.ProtocolRange, "protocol range");
+        Equal("1..2", PluginIdentity.ProtocolRange, "protocol range");
         string[] parts = PluginIdentity.Version.Split('.');
         Equal(3, parts.Length, "version has three parts");
         foreach (string part in parts)
@@ -178,7 +179,7 @@ internal static class Program
         string line = StartupReport.Format(options);
         Contains(line, PluginIdentity.Name, "name");
         Contains(line, PluginIdentity.Version, "version");
-        Contains(line, "protocol 1..1", "protocol range");
+        Contains(line, "protocol 1..2", "protocol range");
         Contains(line, "transport tcp", "transport");
         Contains(line, "Horizon rendezvous", "control source");
         Contains(line, "5000 ms", "timeout");

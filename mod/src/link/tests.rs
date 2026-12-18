@@ -264,9 +264,9 @@ fn a_disjoint_version_range_is_refused_clearly() {
             "--frames",
             "0",
             "--protocol-min",
-            "2",
-            "--protocol-max",
             "3",
+            "--protocol-max",
+            "4",
             "--expect-error",
             "unsupported_version",
         ],
@@ -369,4 +369,54 @@ fn check_ready_accepts_proton_zero_dev_when_ino_and_size_match() {
             .code,
         ErrorCode::MappingMismatch
     );
+}
+
+#[test]
+fn effects_keep_the_newest_sequence_of_the_current_world() {
+    use crate::link::Shared;
+    use ukmc_protocol::message::{Effect, EffectKind, Effects};
+
+    fn nail(id: u32) -> Effect {
+        Effect {
+            id,
+            kind: EffectKind::Nail,
+            x: 1.0,
+            y: 2.0,
+            z: 3.0,
+            rx: 0.0,
+            ry: 0.0,
+            rz: 0.0,
+            rw: 1.0,
+            vx: 0.0,
+            vy: 0.0,
+            vz: 0.0,
+            scale: 1.0,
+            ttl_ms: 0,
+            stuck: true,
+        }
+    }
+
+    let shared = Shared::new();
+    shared.set_world(7);
+    shared.accept_effects(Effects {
+        seq: 2,
+        world_id: 7,
+        items: vec![nail(1)],
+    });
+    // An older sequence is dropped.
+    shared.accept_effects(Effects {
+        seq: 1,
+        world_id: 7,
+        items: vec![nail(2)],
+    });
+    // Another world's effects are dropped.
+    shared.accept_effects(Effects {
+        seq: 3,
+        world_id: 8,
+        items: vec![nail(3)],
+    });
+    let snapshot = shared.snapshot();
+    let effects = snapshot.effects.expect("effects kept");
+    assert_eq!(effects.seq, 2);
+    assert_eq!(effects.items[0].id, 1);
 }

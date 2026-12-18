@@ -19,7 +19,7 @@
 * [Constants](#constants)
 * [Verification](#verification)
 
-This is the version 1 wire contract between the Horizon native mod and the ULTRAKILL BepInEx plugin. The mod is the control server and frame consumer. The plugin is the control client and frame producer. Both halves are on the same machine, and only loopback TCP and the shared frame mapping cross between them.
+This is the wire contract between the Horizon native mod and the ULTRAKILL BepInEx plugin for protocol versions 1 and 2. The mod is the control server and frame consumer. The plugin is the control client and frame producer. Both halves are on the same machine, and only loopback TCP and the shared frame mapping cross between them.
 
 The protocol types exist under `protocol/` in Rust and C# (issue [#23](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/23)). The production link code does not exist yet; the fake peers under `tools/fake_peers/` exercise this contract as two processes without either game (issue [#24](https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting/issues/24)). The dynamic texture limits, the shared file path under Proton, and the security controls come from the probes recorded in [docs/horizon.md](horizon.md), [docs/linux.md](linux.md) and [docs/security.md](security.md). The upstream reference is [UKP-HOW].
 
@@ -27,10 +27,12 @@ The frame transport decision is recorded in [docs/design.md](design.md#transport
 
 ## Scope and status
 
-Version 1 defines four things:
+Version 2 is version 1 plus the optional `effects` message that mirrors ULTRAKILL's world objects into Minecraft. Everything in version 1 keeps its meaning. Both halves advertise the range 1 to 2, so a version 1 peer still links and simply never receives effects.
+
+Both versions define four things:
 
 1. The control channel and its handshake, framing, size caps and authentication.
-2. JSON control messages for input, state, HUD, world and the V1/Steve switch, plus one binary record for block sections.
+2. JSON control messages for input, state, HUD, effects, world and the V1/Steve switch, plus one binary record for block sections.
 3. The shared frame segment layout, the three-slot mailbox, the frame header and plane layout.
 4. Failure, timeout, disconnect and cleanup behaviour for both halves.
 
@@ -51,9 +53,9 @@ Test fixtures shared between the Rust and C# suites are compared as parsed value
 
 ## Version negotiation
 
-The protocol version is an unsigned 16-bit integer. Version 1 is the current and only version.
+The protocol version is an unsigned 16-bit integer. Versions 1 and 2 are defined; 2 adds the `effects` message.
 
-The plugin reads the rendezvous file, connects to the control port and sends a `hello` message carrying its inclusive supported range `protocol_min..protocol_max`. The mod intersects that range with its own inclusive supported range. If the ranges intersect, the mod chooses the highest common version and returns it in `welcome`. With one version both sides report `protocol_min = 1` and `protocol_max = 1`.
+The plugin reads the rendezvous file, connects to the control port and sends a `hello` message carrying its inclusive supported range `protocol_min..protocol_max`. The mod intersects that range with its own inclusive supported range. If the ranges intersect, the mod chooses the highest common version and returns it in `welcome`. Both halves currently report `protocol_min = 1` and `protocol_max = 2`, so two current halves negotiate 2 and an older peer negotiates 1.
 
 If the ranges do not intersect, the mod sends an `error` message with code `unsupported_version`, puts its own inclusive range in the `min` and `max` fields of that record, repeats it in the human-readable `message` text, and closes the connection. A range whose `protocol_min` is greater than its `protocol_max` is `bad_message`. The plugin logs the mismatch and does not continue with a best-effort link. A version mismatch refuses the whole link, including pictures, input, state and switch messages. This is deliberately stricter than upstream, which warns on a link protocol mismatch and only hard-errors the picture layer [UKP-HOW].
 
@@ -417,7 +419,74 @@ The `notice` object:
 
 The mod draws the HUD in `gui_render_post` from the latest snapshot and checks `playing()` or the open screen first, as recorded in [docs/design.md](design.md#picture-path-on-horizon). The mod ignores a `hud` whose `seq` is not newer than the last one it accepted. The plugin sends `hud` on change and at least every 250 ms while a world is open and the link is active, with `visible = false` in Steve mode. The plugin never sends chat logs, clipboard text or game file contents in `notice.text`.
 
+The mod does not mirror the style meter. ULTRAKILL draws its own style element, so `style` stays on the wire for other readers but the Minecraft HUD does not draw it.
+
 `stamina` and `hard_damage` are optional extension fields. A reader that does not know them ignores them, an older plugin leaves them out, and their absence does not change the protocol version. When present they follow the ranges above: `stamina` is the fraction of the stamina resource and `hard_damage` is the health points the player cannot currently heal, so the HUD draws it as the locked part of the health bar.
+
+### `effects`
+
+Plugin to mod, version 2 only: the ULTRAKILL world objects to mirror into Minecraft's world. The plugin sends it at most every 100 ms while V1 mode is active and the link negotiated protocol 2. A version 1 session never carries it.
+
+| Field | Type | Range | Meaning |
+| --- | --- | --- | --- |
+| `t` | string | exactly `effects` | Message type |
+| `seq` | uint64 | 1 to 9007199254740991, starts at 1, increments per snapshot | Effect sequence number |
+| `world_id` | uint32 | matches an open `world` id | World these objects belong to |
+| `items` | array | 0 to 4096 entries | Mirrored objects, ids unique within the message |
+
+Each entry of `items`:
+
+| Field | Type | Range | Meaning |
+| --- | --- | --- | --- |
+| `id` | uint32 | 1 to 4294967295 | Stable for the object's lifetime |
+| `kind` | string | `nail`, `rocket`, `grenade`, `coin`, `harpoon`, `black_hole`, `gasoline`, `blood`, `explosion`, `muzzle_flash`, `beam` or `poison_cloud` | Object kind |
+| `pos` | array | 3 finite f64, each -30000000 to 30000000 | Position `[x, y, z]` in world blocks |
+| `rot` | array | 4 finite floats, each -1 to 1 | Rotation quaternion `[x, y, z, w]` |
+| `vel` | array | 3 finite floats, each -10000 to 10000 | Velocity `[x, y, z]` in blocks per second |
+| `scale` | float | 0.001 to 100 | Relative size |
+| `ttl_ms` | uint32 | 0 to 300000 | Remaining lifetime in milliseconds, 0 when it persists until destroyed |
+| `stuck` | bool | true or false | The object has come to rest, such as a nail in a wall or an oil stain |
+
+The mod discards an `effects` message whose `world_id` is not the current world and applies only a newer `seq`. It draws moving entries at `pos + vel * elapsed` for at most 250 ms after arrival and draws stuck entries exactly at `pos`, so a nailed object holds its place. ULTRAKILL stays authoritative for the objects' motion and collision: its projectiles collide with the streamed Minecraft section colliders, and this message only reports the result. The kind set is closed, and a kind outside it is a protocol error.
+
+`ttl_ms` is bounded by 300000, Minecraft's default item despawn of 6000 ticks at 20 ticks per second. It is a wire cap, not a lifetime: the sender's real remaining lifetime can be shorter, and 0 means the object persists.
+
+`poison_cloud` is prep work and not verified in game. The intended rule is that a poison source spawns a cloud instead of giving V1 a poison status, while lingering poison deals its damage outright inside its radius the way lava does.
+
+#### Binary effects record
+
+The production path carries the same effects as record kind 4, not as the JSON message above. JSON repeats a field name per object and is capped at 16 KiB, which a few hundred effects already exceed. The JSON message stays defined for readers and fixtures.
+
+The payload is a 16-byte header and then fixed 64-byte entries, all little-endian:
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 8 | `seq`, uint64 |
+| 8 | 4 | `world_id`, uint32 |
+| 12 | 4 | `count`, uint32, 1 to 4096 |
+| 16 | 64 * count | entries |
+
+Each entry:
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 4 | `id`, uint32 |
+| 4 | 1 | `kind`, uint8, 1 nail, 2 rocket, 3 grenade, 4 coin, 5 harpoon, 6 black hole, 7 gasoline, 8 blood, 9 explosion, 10 muzzle flash, 11 beam, 12 poison cloud |
+| 5 | 1 | flags, bit 0 stuck |
+| 6 | 2 | `ttl_10ms`, uint16, remaining lifetime in tens of milliseconds |
+| 8 | 8 | `x`, float64 |
+| 16 | 8 | `y`, float64 |
+| 24 | 8 | `z`, float64 |
+| 32 | 4 | `rx`, float32 |
+| 36 | 4 | `ry`, float32 |
+| 40 | 4 | `rz`, float32 |
+| 44 | 4 | `rw`, float32 |
+| 48 | 4 | `vx`, float32 |
+| 52 | 4 | `vy`, float32 |
+| 56 | 4 | `vz`, float32 |
+| 60 | 4 | `scale`, float32 |
+
+The payload length must be exactly `16 + 64 * count`, every field follows the JSON ranges above, and ids are unique. An unknown kind or a duplicate id is `bad_message`; a wrong count or length is `bad_record`, and a payload over the size cap is `message_too_large`. `ttl_ms` loses at most 9 milliseconds.
 
 ## World messages
 
@@ -460,6 +529,7 @@ Mod to plugin, the Minecraft player's position, look and sky exposure.
 | `pos` | array | 3 finite f64, each -30000000 to 30000000 | Player position `[x, y, z]` in world blocks |
 | `rot` | array | 2 finite floats, yaw inside -180 to 180, pitch inside -90 to 90 | Player orientation `[yaw, pitch]` in degrees |
 | `sky_light` | float | 0 to 1 | Normalized sky light at the player |
+| `block_light` | float | optional, 0 to 1 | Normalized block light at the player, absent when the sender cannot read it |
 | `render_fps` | uint16 | optional, 1 to 1000 | Horizon's measured render rate in frames per second, used to pace ULTRAKILL |
 
 The mod sends `player` on change and at least every 250 ms while a world is open. The plugin ignores a `player` for a world id other than the current one.
