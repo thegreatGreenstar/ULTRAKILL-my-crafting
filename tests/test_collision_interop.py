@@ -226,6 +226,40 @@ class CollisionInterop(unittest.TestCase):
         self.assertTrue(swept.stopped)
         self.assertFalse(swept.tunneled)
 
+    def test_unity_mirrored_normals_face_outward(self) -> None:
+        # UnityBlockWorld.Apply mirrors X into Unity's left-handed space and
+        # keeps BlockMesher's triangle indices unchanged. In Unity's
+        # left-handed space, clockwise front faces have outward normal
+        # (v1 - v0) x (v2 - v0) (the standard algebraic cross product).
+        floor_tops = 0
+        slab_neg_z = 0
+        slab_pos_z = 0
+        for line in self.lines:
+            tri = corners(line)
+            if tri is None:
+                continue
+            v0, v1, v2 = [[-c[0], c[1], c[2]] for c in tri]
+            e1 = [v1[i] - v0[i] for i in range(3)]
+            e2 = [v2[i] - v0[i] for i in range(3)]
+            ny = e1[2] * e2[0] - e1[0] * e2[2]
+            nz = e1[0] * e2[1] - e1[1] * e2[0]
+            ys = [c[1] for c in tri]
+            xs = [c[0] for c in tri]
+            zs = [c[2] for c in tri]
+            if max(ys) - min(ys) < 1e-4 and abs(ys[0] - 1.0) < 1e-4 and min(xs) >= 6.0 and max(xs) <= 9.0:
+                self.assertGreater(ny, 0.0, f"floor top face inverted: {tri}")
+                floor_tops += 1
+            if min(xs) >= 9.9 and max(xs) <= 11.1 and min(ys) >= 0.99 and max(ys) <= 1.51:
+                if max(zs) - min(zs) < 1e-4 and abs(zs[0] - 1.0) < 1e-4:
+                    self.assertLess(nz, 0.0, f"slab -z face inverted: {tri}")
+                    slab_neg_z += 1
+                if max(zs) - min(zs) < 1e-4 and abs(zs[0] - 2.0) < 1e-4:
+                    self.assertGreater(nz, 0.0, f"slab +z face inverted: {tri}")
+                    slab_pos_z += 1
+        self.assertGreater(floor_tops, 0, "no floor top triangles checked")
+        self.assertGreater(slab_neg_z, 0, "no slab -z triangles checked")
+        self.assertGreater(slab_pos_z, 0, "no slab +z triangles checked")
+
 
 if __name__ == "__main__":
     unittest.main()

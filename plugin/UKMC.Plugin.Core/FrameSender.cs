@@ -21,6 +21,7 @@ namespace UKMC.Plugin
         private readonly FrameSlotWriter writer;
         private readonly FrameSegment segment;
         private readonly TcpFrameQueue tcp;
+        private byte[] shmScratch;
         private ulong frameId;
         private bool disposed;
 
@@ -81,13 +82,21 @@ namespace UKMC.Plugin
         {
             this.ThrowIfDisposed();
             ulong next = this.frameId + 1;
-            byte[] slot = this.writer.BuildSlot(next, planes);
+            byte[] slot;
             if (this.segment != null)
             {
-                this.segment.Publish(slot);
+                if (this.shmScratch == null || this.shmScratch.Length != this.segment.SlotStride)
+                {
+                    this.shmScratch = new byte[this.segment.SlotStride];
+                }
+
+                this.writer.BuildSlotInto(next, planes, this.shmScratch);
+                this.segment.PublishValidated(this.shmScratch);
+                slot = this.shmScratch;
             }
             else
             {
+                slot = this.writer.BuildSlot(next, planes);
                 this.tcp.Submit(slot);
             }
 

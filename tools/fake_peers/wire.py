@@ -1055,6 +1055,8 @@ def validate_player(obj: dict[str, Any]) -> dict[str, Any]:
         if not math.isfinite(float(value)) or abs(float(value)) > bound:
             raise bad("player.rot entry is outside the range")
     f.number("sky_light", 0, 1)
+    if "render_fps" in obj:
+        f.uint("render_fps", 1, 1000)
     return {"world_id": world_id}
 
 

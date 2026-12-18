@@ -34,8 +34,8 @@ namespace UKMC.Plugin
         /// <summary>Highest protocol version this client speaks.</summary>
         public const ushort ProtocolMax = 1;
 
-        /// <summary>Minimum gap between `state` messages.</summary>
-        public const int StateIntervalMs = 10;
+        /// <summary>Minimum gap between `state` messages (0 = every frame).</summary>
+        public const int StateIntervalMs = 0;
 
         /// <summary>Minimum gap between `hud` messages.</summary>
         public const int HudIntervalMs = 250;
@@ -295,7 +295,7 @@ namespace UKMC.Plugin
 
         private void SendState(uint world, long now)
         {
-            if (now < this.nextStateMs)
+            if (!this.v1Mode || now < this.nextStateMs)
             {
                 return;
             }

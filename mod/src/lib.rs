@@ -16,8 +16,9 @@ mod puppet;
 mod settings;
 mod world;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use hud::Overlay;
 use input::Input;
@@ -27,8 +28,8 @@ use mod_api::{
     ClientTickPostEvent, ComputeFovEvent, Flow, GuiRenderPostEvent, Hooks, HumanoidPart,
     InputKeyEvent, KeyAction, KeyMappingPreEvent, KeyRegistration, LevelHost, MouseButtonPreEvent,
     MouseScrollingEvent, MovementInputEvent, PlayerTurnEvent, Registrar, RegistrationContext,
-    RenderHandEvent, RenderPlayerPreEvent, ScreenKeyPressedPreEvent, ScreenMouseScrolledPreEvent,
-    ScreenRenderPostEvent, ServerHost, ServerTickEvent, Text,
+    RenderFramePreEvent, RenderHandEvent, RenderPlayerPreEvent, ScreenKeyPressedPreEvent,
+    ScreenMouseScrolledPreEvent, ScreenRenderPostEvent, ServerHost, ServerTickEvent, Text,
 };
 use picture::Picture;
 use puppet::Puppet;
@@ -41,6 +42,8 @@ pub const MOD_ID: &str = "ukmc_horizon";
 /// The local pause state last sent, and whether one was sent yet.
 static PAUSE: AtomicBool = AtomicBool::new(false);
 static PAUSE_KNOWN: AtomicBool = AtomicBool::new(false);
+/// Horizon's measured render rate (frames per second), 0 before the first window.
+static RENDER_FPS: AtomicU16 = AtomicU16::new(0);
 
 #[derive(Default)]
 struct Mod {
@@ -54,6 +57,29 @@ struct Mod {
     last_status: Mutex<Option<LinkStatus>>,
     last_mode: Mutex<Option<bool>>,
     world: Mutex<WorldSync>,
+    fps_meter: Mutex<FpsMeter>,
+}
+
+struct FpsMeter {
+    window_start: Instant,
+    frames: u32,
+}
+
+impl Default for FpsMeter {
+    fn default() -> Self {
+        Self {
+            window_start: Instant::now(),
+            frames: 0,
+        }
+    }
+}
+
+/// Horizon's last measured render rate, or `None` before the first 500 ms window.
+pub(crate) fn measured_render_fps() -> Option<u16> {
+    match RENDER_FPS.load(Ordering::Relaxed) {
+        0 => None,
+        fps => Some(fps),
+    }
 }
 
 #[derive(Default)]
@@ -133,14 +159,35 @@ impl Hooks for Mod {
         self.fallback_after_switch(host);
         self.input.tick(host, &self.link, &self.settings);
         self.puppet.client_tick(host, &self.link, &self.settings);
-        let shared = self.link.shared();
-        let frame = shared.take_frame();
         self.picture.tick(
             host,
             &self.settings,
-            frame,
+            None,
             !self.input.pending_inventory() && !self.settings.settings_requested(),
         );
+    }
+
+    /// Measure Horizon's render rate and upload the newest V1 viewmodel frame
+    /// every render frame instead of waiting for the 20 Hz client tick.
+    fn render_frame_pre(&self, host: &mut dyn ClientHost, _: &mut RenderFramePreEvent) {
+        if let Ok(mut meter) = self.fps_meter.try_lock() {
+            meter.frames += 1;
+            let elapsed = meter.window_start.elapsed();
+            if elapsed >= Duration::from_millis(500) {
+                let fps = (f64::from(meter.frames) / elapsed.as_secs_f64())
+                    .round()
+                    .clamp(1.0, 1000.0) as u16;
+                RENDER_FPS.store(fps, Ordering::Relaxed);
+                meter.window_start = Instant::now();
+                meter.frames = 0;
+            }
+        }
+        if !self.settings.v1() {
+            return;
+        }
+        if let Some(frame) = self.link.shared().take_frame() {
+            self.picture.upload_frame(host, frame);
+        }
     }
 
     fn server_tick(&self, host: &mut dyn ServerHost, _: &mut ServerTickEvent) {
@@ -205,7 +252,7 @@ impl Hooks for Mod {
     }
 
     fn movement_input(&self, _host: &dyn ClientHost, event: &mut MovementInputEvent) {
-        self.input.movement_input(event, &self.settings);
+        self.input.movement_input(event, &self.link, &self.settings);
     }
 
     /// V1 mode draws V1's own weapon and arms, so Steve's first-person hand and
@@ -323,6 +370,7 @@ impl Mod {
             None => *last = Some(v1),
             Some(previous) if previous != v1 => {
                 *last = Some(v1);
+                self.link.shared().clear_state();
                 self.link.shared().set_requested_mode(if v1 {
                     WorldMode::V1
                 } else {

@@ -137,6 +137,12 @@ impl SegmentMap {
         })
     }
 
+    /// Reset per-connection frame tracking when a new plugin session connects
+    /// to the same shared segment, since the new producer restarts frame ids at 1.
+    pub fn reset_session(&mut self) {
+        self.last_frame_id = 0;
+    }
+
     /// Take the newest published frame, if any. A stale frame is discarded.
     pub fn take(&mut self) -> Result<Option<Frame>> {
         // SAFETY: the mailbox word is a 4-byte aligned atomic inside the
@@ -178,15 +184,15 @@ impl SegmentMap {
         }
         let colour = frame.color();
         let descriptor = colour.descriptor.clone();
-        let pixels = slot[colour.range.clone()].to_vec();
+        let pixels = &slot[colour.range.clone()];
         self.last_frame_id = frame.frame_id;
         let stride = descriptor.stride as usize;
         let height = descriptor.height as usize;
         let width = descriptor.width as usize;
         let rgba = match descriptor.origin {
-            PlaneOrigin::TopLeft => pixels,
+            PlaneOrigin::TopLeft => pixels.to_vec(),
             PlaneOrigin::BottomLeft => {
-                let mut flipped = Vec::with_capacity(pixels.len());
+                let mut flipped = Vec::with_capacity(height * width * 4);
                 for row in (0..height).rev() {
                     flipped.extend_from_slice(&pixels[row * stride..row * stride + width * 4]);
                 }

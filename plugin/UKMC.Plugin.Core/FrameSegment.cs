@@ -205,7 +205,16 @@ namespace UKMC.Plugin
             }
 
             FrameValidation.ValidateSlot(slot, this.limits);
+            return this.PublishValidated(slot);
+        }
 
+        /// <summary>
+        /// Write one already-validated slot image (built by
+        /// <see cref="FrameSlotWriter.BuildSlotInto"/>) and publish it without
+        /// re-running the full slot header and stride validation.
+        /// </summary>
+        internal byte PublishValidated(byte[] slot)
+        {
             Mailbox current = this.LoadMailbox();
             byte chosen = current.FreeSlot();
             this.WriteSlot(chosen, slot);

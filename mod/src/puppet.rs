@@ -11,11 +11,13 @@
 //! through `backend_mut_of`), while the smooth local rotation and velocity go
 //! through the client tick.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use mod_api::*;
 
-use crate::link::{Link, LinkStatus};
+use crate::link::Link;
 use crate::settings::Settings;
 
 /// Drive switch: while true, V1's pose moves the Minecraft player, so
@@ -28,6 +30,31 @@ const DRIVE: bool = true;
 pub struct Puppet {
     active: AtomicBool,
     ticks: AtomicU64,
+    perf: Mutex<PerfWindow>,
+}
+
+struct PerfWindow {
+    start: Instant,
+    last_state: Option<Instant>,
+    max_gap_ms: u32,
+    cam_frames: u32,
+    state_updates: u32,
+    last_seq: u64,
+    far_skips: u32,
+}
+
+impl Default for PerfWindow {
+    fn default() -> Self {
+        Self {
+            start: Instant::now(),
+            last_state: None,
+            max_gap_ms: 0,
+            cam_frames: 0,
+            state_updates: 0,
+            last_seq: 0,
+            far_skips: 0,
+        }
+    }
 }
 
 impl Puppet {
@@ -37,27 +64,23 @@ impl Puppet {
         Self::pose(link, settings).is_some()
     }
 
-    /// The newest V1 pose while the puppet should drive, or None.
-    fn pose(link: &Link, settings: &Settings) -> Option<ukmc_protocol::message::State> {
-        let snapshot = link.shared().snapshot();
-        if !settings.v1() || !matches!(snapshot.status, LinkStatus::Connected { .. }) {
-            return None;
-        }
-        // The Minecraft-camera test mode leaves the body to Minecraft, so
-        // the puppet must not pin or freeze it; the plugin snaps V1 to the
-        // player's rotation instead.
-        if settings.camera_from_minecraft() {
+    /// The newest V1 pose and its arrival instant while the puppet should drive, or None.
+    fn pose_with_time(
+        link: &Link,
+        settings: &Settings,
+    ) -> Option<(ukmc_protocol::message::State, Instant)> {
+        if !settings.v1() || settings.camera_from_minecraft() {
             return None;
         }
         // The plugin stops sending a pose in menus or on pause, so an old
         // pose must not keep driving the player.
-        let fresh = snapshot
-            .state_at
-            .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(500));
-        if !fresh {
-            return None;
-        }
-        snapshot.state
+        link.shared()
+            .state_if_fresh(std::time::Duration::from_millis(500))
+    }
+
+    /// The newest V1 pose while the puppet should drive, or None.
+    fn pose(link: &Link, settings: &Settings) -> Option<ukmc_protocol::message::State> {
+        Self::pose_with_time(link, settings).map(|(state, _)| state)
     }
 
     /// Apply the pose to the local player's client-side prediction.
@@ -80,7 +103,7 @@ impl Puppet {
             // Test mode: the Minecraft camera is the master and is left alone.
             return;
         }
-        let Some(pose) = Self::pose(link, settings) else {
+        let Some((pose, arrived_at)) = Self::pose_with_time(link, settings) else {
             return;
         };
         // The wire already speaks Minecraft's convention (yaw and pitch in
@@ -88,17 +111,71 @@ impl Puppet {
         // just shy of vertical, where Minecraft's camera flips.
         event.yaw = pose.rot[0];
         event.pitch = pose.rot[1].clamp(-89.9, 89.9);
-        // The camera is placed on V1 every frame, not on the puppet body:
-        // the body follows at ULTRAKILL's own server tick, and a view tied
-        // to it would show that round trip as lag. The pitch and yaw above
-        // already carry the same pose.
-        let far = (pose.pos[0] - event.position[0]).abs() > 256.0
-            || (pose.pos[1] - event.position[1]).abs() > 256.0
-            || (pose.pos[2] - event.position[2]).abs() > 256.0;
+        // Keep extrapolation to at most one render frame (8 ms) so jumps,
+        // landings and dashes never overshoot and snap backward when a new
+        // pose arrives.
+        let dt = arrived_at.elapsed().as_secs_f64().min(0.008);
+        let vx = if pose.velocity[0].is_finite() {
+            pose.velocity[0]
+        } else {
+            0.0
+        };
+        let vy = if pose.velocity[1].is_finite() {
+            pose.velocity[1]
+        } else {
+            0.0
+        };
+        let vz = if pose.velocity[2].is_finite() {
+            pose.velocity[2]
+        } else {
+            0.0
+        };
+        let px = pose.pos[0] + vx * dt;
+        let py = pose.pos[1] + vy * dt;
+        let pz = pose.pos[2] + vz * dt;
+        let far = (px - event.position[0]).abs() > 256.0
+            || (py - event.position[1]).abs() > 256.0
+            || (pz - event.position[2]).abs() > 256.0;
         if !far {
-            event.position[0] = pose.pos[0];
-            event.position[1] = pose.pos[1];
-            event.position[2] = pose.pos[2];
+            event.position[0] = px;
+            event.position[1] = py;
+            event.position[2] = pz;
+        }
+        if let Ok(mut perf) = self.perf.try_lock() {
+            perf.cam_frames += 1;
+            if pose.seq != perf.last_seq {
+                let now = Instant::now();
+                if let Some(prev) = perf.last_state {
+                    let gap = prev.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
+                    perf.max_gap_ms = perf.max_gap_ms.max(gap);
+                }
+                perf.last_state = Some(now);
+                perf.last_seq = pose.seq;
+                perf.state_updates += 1;
+            }
+            if far {
+                perf.far_skips += 1;
+            }
+            let elapsed = perf.start.elapsed();
+            if elapsed >= Duration::from_secs(2) {
+                let secs = elapsed.as_secs_f64();
+                log::debug!(
+                    target: crate::MOD_ID,
+                    "v1 camera perf: render {:.1} fps, state {:.1} Hz, max_gap {} ms, far_skips {}, pos [{:.2},{:.2},{:.2}]",
+                    f64::from(perf.cam_frames) / secs,
+                    f64::from(perf.state_updates) / secs,
+                    perf.max_gap_ms,
+                    perf.far_skips,
+                    pose.pos[0],
+                    pose.pos[1],
+                    pose.pos[2],
+                );
+                perf.start = Instant::now();
+                perf.max_gap_ms = 0;
+                perf.cam_frames = 0;
+                perf.state_updates = 0;
+                perf.far_skips = 0;
+            }
         }
     }
 

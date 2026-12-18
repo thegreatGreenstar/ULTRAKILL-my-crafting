@@ -410,6 +410,12 @@ pub struct Player {
     pub pos: [f64; 3],
     pub rot: [f32; 2],
     pub sky_light: f32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_some"
+    )]
+    pub render_fps: Option<u16>,
 }
 
 /// Mod to plugin, drop cached sections.
@@ -1170,7 +1176,15 @@ impl Player {
         check_f64s("player.pos", &self.pos, -30_000_000.0, 30_000_000.0)?;
         check_f32("player.rot[0]", self.rot[0], -180.0, 180.0)?;
         check_f32("player.rot[1]", self.rot[1], -90.0, 90.0)?;
-        check_f32("player.sky_light", self.sky_light, 0.0, 1.0)
+        check_f32("player.sky_light", self.sky_light, 0.0, 1.0)?;
+        if let Some(fps) = self.render_fps
+            && !(1..=1000).contains(&fps)
+        {
+            return Err(ProtocolError::bad_message(format!(
+                "player.render_fps: {fps} outside 1..=1000"
+            )));
+        }
+        Ok(())
     }
 }
 

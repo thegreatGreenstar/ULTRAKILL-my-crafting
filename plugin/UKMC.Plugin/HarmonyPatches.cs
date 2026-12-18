@@ -18,7 +18,7 @@ namespace UKMC.Plugin.BepInEx
 
         internal static void Prefix(NewMovement __instance)
         {
-            if (__instance != null && __instance.rb != null && HandleInputsPatch.Calls % 60 == 0)
+            if (UkmcPlugin.DevAutoPlayOn && __instance != null && __instance.rb != null && HandleInputsPatch.Calls % 60 == 0)
             {
                 Entry = "v " + __instance.rb.velocity.ToString("0.0")
                     + ", pos " + __instance.rb.position.ToString("0.00")
@@ -48,7 +48,7 @@ namespace UKMC.Plugin.BepInEx
         internal static void Postfix(NewMovement __instance)
         {
             Calls++;
-            if (__instance != null && __instance.rb != null && Calls % 60 == 0)
+            if (UkmcPlugin.DevAutoPlayOn && __instance != null && __instance.rb != null && Calls % 60 == 0)
             {
                 Last = "kinematic " + __instance.rb.isKinematic
                     + ", constraints " + __instance.rb.constraints
@@ -87,7 +87,7 @@ namespace UKMC.Plugin.BepInEx
 
         internal static void Prefix(NewMovement __instance, out string __state)
         {
-            __state = __instance != null && __instance.rb != null
+            __state = UkmcPlugin.DevAutoPlayOn && __instance != null && __instance.rb != null
                 ? "v " + __instance.rb.velocity.ToString("0.0")
                     + " pos " + __instance.rb.position.ToString("0.00")
                 : "none";
@@ -149,7 +149,7 @@ namespace UKMC.Plugin.BepInEx
                 }
             }
 
-            if (Calls % 120 == 0)
+            if (UkmcPlugin.DevAutoPlayOn && Calls % 120 == 0)
             {
                 Last = "in " + __state
                     + ", out v " + __instance.rb.velocity.ToString("0.0")

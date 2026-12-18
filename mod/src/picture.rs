@@ -58,6 +58,11 @@ impl Picture {
         }
     }
 
+    /// Upload a freshly received viewmodel frame from `render_frame_pre`.
+    pub fn upload_frame(&self, host: &mut dyn ClientHost, frame: Frame) {
+        self.upload(host, frame);
+    }
+
     fn upload(&self, host: &mut dyn ClientHost, frame: Frame) {
         let id = Identifier::parse(TEXTURE).expect("the picture texture id is valid");
         if !self.created.load(Ordering::Acquire) {

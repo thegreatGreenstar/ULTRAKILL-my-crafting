@@ -36,9 +36,27 @@ namespace UKMC.Plugin.Core
         {
             get
             {
-                return this.Solid
-                    && this.Shape == BlockShape.Cube
-                    && (this.Boxes == null || this.Boxes.Count == 0);
+                if (!this.Solid)
+                {
+                    return false;
+                }
+
+                if (this.Shape == BlockShape.Cube
+                    && (this.Boxes == null || this.Boxes.Count == 0))
+                {
+                    return true;
+                }
+
+                if (this.Boxes != null && this.Boxes.Count == 1)
+                {
+                    float[] b = this.Boxes[0];
+                    return b != null
+                        && b.Length >= 6
+                        && b[0] <= 0f && b[1] <= 0f && b[2] <= 0f
+                        && b[3] >= 1f && b[4] >= 1f && b[5] >= 1f;
+                }
+
+                return false;
             }
         }
     }
@@ -132,9 +150,9 @@ namespace UKMC.Plugin.Core
             // -y
             new[] { new[] { 0f, 0f, 0f }, new[] { 1f, 0f, 0f }, new[] { 1f, 0f, 1f }, new[] { 0f, 0f, 1f } },
             // +z
-            new[] { new[] { 0f, 0f, 1f }, new[] { 0f, 1f, 1f }, new[] { 1f, 1f, 1f }, new[] { 1f, 0f, 1f } },
+            new[] { new[] { 0f, 0f, 1f }, new[] { 1f, 0f, 1f }, new[] { 1f, 1f, 1f }, new[] { 0f, 1f, 1f } },
             // -z
-            new[] { new[] { 1f, 0f, 0f }, new[] { 1f, 1f, 0f }, new[] { 0f, 1f, 0f }, new[] { 0f, 0f, 0f } },
+            new[] { new[] { 1f, 0f, 0f }, new[] { 0f, 0f, 0f }, new[] { 0f, 1f, 0f }, new[] { 1f, 1f, 0f } },
         };
 
         /// <summary>

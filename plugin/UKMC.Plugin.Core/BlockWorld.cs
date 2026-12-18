@@ -154,8 +154,63 @@ namespace UKMC.Plugin.Core
         private uint worldId;
         private double[] player;
         private float[] playerRot;
+        private int horizonRenderFps;
         private bool anchorReset;
         private long nonAirCells;
+
+        /// <summary>
+        /// Horizon's last reported render rate in frames per second, or 0
+        /// before the mod has reported one.
+        /// </summary>
+        public int HorizonRenderFps
+        {
+            get
+            {
+                lock (this.gate)
+                {
+                    return this.horizonRenderFps;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Compute the target ULTRAKILL frame cap from Horizon's measured
+        /// render rate. Below 60 fps ULTRAKILL matches Horizon so the two
+        /// games stay in lockstep under heavy load or a low cap. At 60 fps
+        /// and above ULTRAKILL runs at 60 minimum, or 75% of Horizon rounded
+        /// to the nearest 45, with dedicated smooth ratios for 120 fps (75)
+        /// and 144 fps (90).
+        /// </summary>
+        public static int TargetUltrakillFps(int horizonFps)
+        {
+            if (horizonFps <= 0)
+            {
+                return 60;
+            }
+
+            if (horizonFps < 60)
+            {
+                return horizonFps < 20 ? 20 : horizonFps;
+            }
+
+            if (horizonFps >= 115 && horizonFps <= 125)
+            {
+                return 75;
+            }
+
+            if (horizonFps >= 138 && horizonFps <= 150)
+            {
+                return 90;
+            }
+
+            int stepped = (int)Math.Round((horizonFps * 0.75) / 45.0) * 45;
+            if (stepped < 60)
+            {
+                return 60;
+            }
+
+            return stepped > 240 ? 240 : stepped;
+        }
 
         /// <summary>A teleport-sized jump in the player position.</summary>
         public const double JumpDistance = 4.0;
@@ -308,8 +363,13 @@ namespace UKMC.Plugin.Core
                     }
                 }
 
+                bool existed = this.sections.ContainsKey(key);
                 this.sections[key] = section;
                 this.pending.Add(key);
+                if (existed)
+                {
+                    this.MarkLoadedNeighboursPendingLocked(key);
+                }
                 return true;
             }
         }
@@ -340,6 +400,7 @@ namespace UKMC.Plugin.Core
                     {
                         this.pending.Remove(key);
                         this.removed.Add(key);
+                        this.MarkLoadedNeighboursPendingLocked(key);
                     }
                 }
             }
@@ -369,6 +430,10 @@ namespace UKMC.Plugin.Core
 
                 this.player = player.Pos;
                 this.playerRot = player.Rot;
+                if (player.RenderFps.HasValue && player.RenderFps.Value > 0)
+                {
+                    this.horizonRenderFps = player.RenderFps.Value;
+                }
             }
         }
 
@@ -451,6 +516,60 @@ namespace UKMC.Plugin.Core
                 mesh = SectionMesher.Build(section, this.palette, this.SolidAt);
                 key = best;
                 return true;
+            }
+        }
+
+        /// <summary>
+        /// Re-queue every cached section for meshing. Called after a Unity
+        /// scene load destroys the section GameObjects while the link's block
+        /// cache stays alive.
+        /// </summary>
+        public void MarkAllPending()
+        {
+            lock (this.gate)
+            {
+                foreach (SectionKey key in this.sections.Keys)
+                {
+                    this.pending.Add(key);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Re-queue any cached section that is not present in the caller's
+        /// live set.
+        /// </summary>
+        public void MarkMissingPending(ICollection<SectionKey> live)
+        {
+            lock (this.gate)
+            {
+                foreach (SectionKey key in this.sections.Keys)
+                {
+                    if (live == null || !live.Contains(key))
+                    {
+                        this.pending.Add(key);
+                    }
+                }
+            }
+        }
+
+        private void MarkLoadedNeighboursPendingLocked(SectionKey key)
+        {
+            SectionKey[] neighbours =
+            {
+                new SectionKey(key.X + 1, key.Y, key.Z),
+                new SectionKey(key.X - 1, key.Y, key.Z),
+                new SectionKey(key.X, key.Y + 1, key.Z),
+                new SectionKey(key.X, key.Y - 1, key.Z),
+                new SectionKey(key.X, key.Y, key.Z + 1),
+                new SectionKey(key.X, key.Y, key.Z - 1),
+            };
+            foreach (SectionKey neighbour in neighbours)
+            {
+                if (this.sections.ContainsKey(neighbour))
+                {
+                    this.pending.Add(neighbour);
+                }
             }
         }
 

@@ -460,6 +460,7 @@ Mod to plugin, the Minecraft player's position, look and sky exposure.
 | `pos` | array | 3 finite f64, each -30000000 to 30000000 | Player position `[x, y, z]` in world blocks |
 | `rot` | array | 2 finite floats, yaw inside -180 to 180, pitch inside -90 to 90 | Player orientation `[yaw, pitch]` in degrees |
 | `sky_light` | float | 0 to 1 | Normalized sky light at the player |
+| `render_fps` | uint16 | optional, 1 to 1000 | Horizon's measured render rate in frames per second, used to pace ULTRAKILL |
 
 The mod sends `player` on change and at least every 250 ms while a world is open. The plugin ignores a `player` for a world id other than the current one.
 

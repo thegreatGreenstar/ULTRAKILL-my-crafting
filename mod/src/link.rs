@@ -146,6 +146,35 @@ impl Shared {
         self.inner.lock().unwrap().status.clone()
     }
 
+    /// The newest V1 pose and its arrival instant when connected and younger
+    /// than `max_age`, without cloning the full HUD snapshot on every frame.
+    pub fn state_if_fresh(&self, max_age: Duration) -> Option<(State, Instant)> {
+        let inner = self.inner.lock().unwrap();
+        if !matches!(inner.status, LinkStatus::Connected { .. }) {
+            return None;
+        }
+        if inner.acked_mode != WorldMode::V1 {
+            return None;
+        }
+        let at = inner.state_at?;
+        if at.elapsed() >= max_age {
+            return None;
+        }
+        let state = inner.state.as_ref()?;
+        if state.mode != WorldMode::V1 {
+            return None;
+        }
+        Some((state.clone(), at))
+    }
+
+    /// Drop any cached pose when starting a new V1 switch so the puppet waits
+    /// for a pose anchored to the player's current Minecraft position.
+    pub(crate) fn clear_state(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.state = None;
+        inner.state_at = None;
+    }
+
     /// Counts plugin connections: a new value means a new plugin instance
     /// that may have lost everything the mod sent to the previous one.
     pub fn session(&self) -> u64 {
@@ -549,7 +578,7 @@ impl Session {
     ) {
         let _ = stream.set_nodelay(true);
         let _ = stream.set_nonblocking(false);
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(10)));
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(1)));
         let _ = stream.set_write_timeout(Some(Duration::from_millis(1000)));
         shared.set_status(LinkStatus::Handshaking);
         let mut reader = RecordReader::new();
@@ -708,6 +737,9 @@ impl Session {
         let mut next_ping = Instant::now() + Duration::from_millis(u64::from(HEARTBEAT_MS));
         let mut ping_id: u32 = 0;
         let mut last_frame_id = 0u64;
+        self.frame.reset_session();
+        let session_done = AtomicBool::new(false);
+        let shm_error: Mutex<Option<ProtocolError>> = Mutex::new(None);
         let mut sent_focus: Option<Focus> = None;
         let mut switch_seq: u64 = 0;
         let mut reset_seq: u64 = 0;
@@ -722,181 +754,223 @@ impl Session {
             let _ = send_message(stream, &world, context);
         }
 
-        loop {
-            if stop.load(Ordering::SeqCst) {
-                let _ = send_message(
-                    stream,
-                    &Message::Bye(Bye {
-                        reason: "shutdown".into(),
-                    }),
-                    context,
-                );
-                log::info!(target: TARGET, "link stopped by the mod");
-                return;
-            }
-            if let Some(focus) = outbox.take_focus()
-                && sent_focus.as_ref() != Some(&focus)
-                && send_message(stream, &Message::Focus(focus.clone()), context).is_ok()
-            {
-                sent_focus = Some(focus);
-            }
-            if let Some((v1, reason)) = outbox.take_switch() {
-                if switch_ack_deadline.is_none() {
-                    switch_seq += 1;
-                    let request = Switch {
-                        seq: switch_seq,
-                        v1,
-                        reason,
-                    };
-                    if send_message(stream, &Message::Switch(request), context).is_ok() {
-                        shared.begin_switch(switch_seq);
-                        switch_ack_deadline = Some(Instant::now() + Duration::from_millis(1000));
-                    }
-                } else {
-                    // One request in flight: keep the newest wish for later.
-                    outbox.outgoing.lock().unwrap().switch = Some((v1, reason));
-                }
-            }
-            if let Some(world) = outbox.take_world()
-                && let Err(error) = send_message(stream, &world, context)
-            {
-                note(
-                    &self.dir,
-                    &format!("send failed {}: {}", error.code.as_str(), error.detail),
-                );
-                return;
-            }
-            while let Some(message) = outbox.pop() {
-                if let Err(error) = send_message(stream, &message, context) {
-                    note(
-                        &self.dir,
-                        &format!("send failed {}: {}", error.code.as_str(), error.detail),
-                    );
-                    return;
-                }
-            }
-            while let Some(payload) = outbox.pop_section() {
-                if let Err(error) = send_record(stream, RecordKind::Section, &payload, context) {
-                    note(
-                        &self.dir,
-                        &format!(
-                            "section send failed {}: {}",
-                            error.code.as_str(),
-                            error.detail
-                        ),
-                    );
-                    return;
-                }
-            }
-
-            match reader.next(stream, context) {
-                Ok(NextRecord::Record(kind, payload)) => {
-                    last_rx = Instant::now();
-                    match kind {
-                        RecordKind::Json => match handle_json(&payload, shared, stream, context) {
-                            Ok(Keep::Keep) => {}
-                            Ok(Keep::Close) => return,
-                            Err(failure) => {
-                                let _ = send_error(stream, &failure, context, None);
-                                shared.fail(failure.detail.clone());
-                                log::warn!(target: TARGET, "link protocol error: {}", failure.detail);
-                                return;
-                            }
-                        },
-                        RecordKind::Frame => {
-                            match crate::frame::tcp_frame(&payload, &frame_limits(), last_frame_id)
-                            {
-                                Ok(Some(frame)) => {
-                                    last_frame_id = frame.id;
-                                    shared.set_frame(frame);
-                                }
-                                Ok(None) => {}
+        let frame_map = &mut self.frame;
+        let dir = &self.dir;
+        thread::scope(|scope| {
+            if transport == Transport::Shm {
+                let done = &session_done;
+                let shm_err = &shm_error;
+                let _ = thread::Builder::new()
+                    .name("ukmc-shm-frame".into())
+                    .spawn_scoped(scope, move || {
+                        while !done.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
+                            match frame_map.take() {
+                                Ok(Some(frame)) => shared.set_frame(frame),
+                                Ok(None) => thread::sleep(Duration::from_millis(2)),
                                 Err(error) => {
-                                    let failure = Failure::frame(error);
-                                    let _ = send_error(stream, &failure, context, None);
-                                    shared.fail(failure.detail.clone());
+                                    *shm_err.lock().unwrap() = Some(error);
                                     return;
                                 }
                             }
                         }
-                        RecordKind::Section => {
-                            // Block sections belong to the world path, not this link layer.
-                        }
-                    }
-                }
-                Ok(NextRecord::Idle) => {}
-                Ok(NextRecord::Closed) => {
-                    log::info!(target: TARGET, "link peer closed the connection");
-                    return;
-                }
-                Err(failure) => {
-                    let _ = send_error(stream, &failure, context, None);
-                    shared.fail(failure.detail.clone());
-                    log::warn!(target: TARGET, "link read failed: {}", failure.detail);
-                    return;
-                }
+                    });
             }
 
-            if transport == Transport::Shm {
-                match self.frame.take() {
-                    Ok(Some(frame)) => shared.set_frame(frame),
-                    Ok(None) => {}
-                    Err(error) => {
+            (|| {
+                loop {
+                    if stop.load(Ordering::SeqCst) {
+                        let _ = send_message(
+                            stream,
+                            &Message::Bye(Bye {
+                                reason: "shutdown".into(),
+                            }),
+                            context,
+                        );
+                        log::info!(target: TARGET, "link stopped by the mod");
+                        return;
+                    }
+                    if let Some(focus) = outbox.take_focus()
+                        && sent_focus.as_ref() != Some(&focus)
+                        && send_message(stream, &Message::Focus(focus.clone()), context).is_ok()
+                    {
+                        sent_focus = Some(focus);
+                    }
+                    if let Some((v1, reason)) = outbox.take_switch() {
+                        if switch_ack_deadline.is_none() {
+                            switch_seq += 1;
+                            let request = Switch {
+                                seq: switch_seq,
+                                v1,
+                                reason,
+                            };
+                            if send_message(stream, &Message::Switch(request), context).is_ok() {
+                                shared.begin_switch(switch_seq);
+                                switch_ack_deadline =
+                                    Some(Instant::now() + Duration::from_millis(1000));
+                            }
+                        } else {
+                            // One request in flight: keep the newest wish for later.
+                            outbox.outgoing.lock().unwrap().switch = Some((v1, reason));
+                        }
+                    }
+                    if let Some(world) = outbox.take_world()
+                        && let Err(error) = send_message(stream, &world, context)
+                    {
+                        note(
+                            dir,
+                            &format!("send failed {}: {}", error.code.as_str(), error.detail),
+                        );
+                        return;
+                    }
+                    while let Some(message) = outbox.pop() {
+                        if let Err(error) = send_message(stream, &message, context) {
+                            note(
+                                dir,
+                                &format!("send failed {}: {}", error.code.as_str(), error.detail),
+                            );
+                            return;
+                        }
+                    }
+                    while let Some(payload) = outbox.pop_section() {
+                        if let Err(error) =
+                            send_record(stream, RecordKind::Section, &payload, context)
+                        {
+                            note(
+                                dir,
+                                &format!(
+                                    "section send failed {}: {}",
+                                    error.code.as_str(),
+                                    error.detail
+                                ),
+                            );
+                            return;
+                        }
+                    }
+
+                    // Drain any already-buffered records so 200+ Hz State poses are
+                    // never delayed behind earlier records in the buffer.
+                    for pass in 0..32 {
+                        let next = if pass == 0 {
+                            reader.next(stream, context)
+                        } else {
+                            reader
+                                .take_record(context)
+                                .map(|opt| opt.unwrap_or(NextRecord::Idle))
+                        };
+                        match next {
+                            Ok(NextRecord::Record(kind, payload)) => {
+                                last_rx = Instant::now();
+                                match kind {
+                                    RecordKind::Json => {
+                                        match handle_json(&payload, shared, stream, context) {
+                                            Ok(Keep::Keep) => {}
+                                            Ok(Keep::Close) => return,
+                                            Err(failure) => {
+                                                let _ = send_error(stream, &failure, context, None);
+                                                shared.fail(failure.detail.clone());
+                                                log::warn!(target: TARGET, "link protocol error: {}", failure.detail);
+                                                return;
+                                            }
+                                        }
+                                    }
+                                    RecordKind::Frame => {
+                                        match crate::frame::tcp_frame(
+                                            &payload,
+                                            &frame_limits(),
+                                            last_frame_id,
+                                        ) {
+                                            Ok(Some(frame)) => {
+                                                last_frame_id = frame.id;
+                                                shared.set_frame(frame);
+                                            }
+                                            Ok(None) => {}
+                                            Err(error) => {
+                                                let failure = Failure::frame(error);
+                                                let _ = send_error(stream, &failure, context, None);
+                                                shared.fail(failure.detail.clone());
+                                                return;
+                                            }
+                                        }
+                                    }
+                                    RecordKind::Section => {
+                                        // Block sections belong to the world path, not this link layer.
+                                    }
+                                }
+                            }
+                            Ok(NextRecord::Idle) => break,
+                            Ok(NextRecord::Closed) => {
+                                log::info!(target: TARGET, "link peer closed the connection");
+                                return;
+                            }
+                            Err(failure) => {
+                                let _ = send_error(stream, &failure, context, None);
+                                shared.fail(failure.detail.clone());
+                                log::warn!(target: TARGET, "link read failed: {}", failure.detail);
+                                return;
+                            }
+                        }
+                    }
+
+                    if let Some(error) = shm_error.lock().unwrap().take() {
                         let failure = Failure::frame(error);
                         let _ = send_error(stream, &failure, context, None);
                         shared.fail(failure.detail.clone());
                         return;
                     }
-                }
-            }
 
-            if let Some(deadline) = switch_ack_deadline {
-                if shared.inner.lock().unwrap().switch_pending.is_none() {
-                    switch_ack_deadline = None;
-                } else if Instant::now() >= deadline {
-                    switch_ack_deadline = None;
-                    let mut inner = shared.inner.lock().unwrap();
-                    if inner.switch_pending.take().is_some() {
-                        inner.requested_mode = WorldMode::Steve;
-                        inner.acked_mode = WorldMode::Steve;
-                        inner.switch_error = Some("switch acknowledgement timed out".into());
-                        drop(inner);
-                        reset_seq += 1;
-                        let _ = send_message(
-                            stream,
-                            &Message::InputReset(ukmc_protocol::message::InputReset {
-                                seq: reset_seq,
-                                reason: ukmc_protocol::message::ResetReason::SwitchToSteve,
-                            }),
-                            context,
+                    if let Some(deadline) = switch_ack_deadline {
+                        if shared.inner.lock().unwrap().switch_pending.is_none() {
+                            switch_ack_deadline = None;
+                        } else if Instant::now() >= deadline {
+                            switch_ack_deadline = None;
+                            let mut inner = shared.inner.lock().unwrap();
+                            if inner.switch_pending.take().is_some() {
+                                inner.requested_mode = WorldMode::Steve;
+                                inner.acked_mode = WorldMode::Steve;
+                                inner.switch_error =
+                                    Some("switch acknowledgement timed out".into());
+                                drop(inner);
+                                reset_seq += 1;
+                                let _ = send_message(
+                                    stream,
+                                    &Message::InputReset(ukmc_protocol::message::InputReset {
+                                        seq: reset_seq,
+                                        reason: ukmc_protocol::message::ResetReason::SwitchToSteve,
+                                    }),
+                                    context,
+                                );
+                            }
+                        }
+                    }
+
+                    let now = Instant::now();
+                    if now >= next_ping {
+                        ping_id = ping_id.wrapping_add(1);
+                        let last_ping_ts = now_ms();
+                        shared.ping_id.store(ping_id, Ordering::Release);
+                        shared.ping_ts.store(last_ping_ts, Ordering::Release);
+                        let ping = Message::Ping(Ping {
+                            id: ping_id,
+                            ts: last_ping_ts,
+                        });
+                        if send_message(stream, &ping, context).is_err() {
+                            return;
+                        }
+                        next_ping = now + Duration::from_millis(u64::from(HEARTBEAT_MS));
+                    }
+                    if last_rx.elapsed() > Duration::from_millis(u64::from(TIMEOUT_MS)) {
+                        let failure = Failure::new(
+                            ErrorCode::Timeout,
+                            format!("no record for {TIMEOUT_MS} ms"),
                         );
+                        let _ = send_error(stream, &failure, context, None);
+                        shared.fail(failure.detail.clone());
+                        return;
                     }
                 }
-            }
-
-            let now = Instant::now();
-            if now >= next_ping {
-                ping_id = ping_id.wrapping_add(1);
-                let last_ping_ts = now_ms();
-                shared.ping_id.store(ping_id, Ordering::Release);
-                shared.ping_ts.store(last_ping_ts, Ordering::Release);
-                let ping = Message::Ping(Ping {
-                    id: ping_id,
-                    ts: last_ping_ts,
-                });
-                if send_message(stream, &ping, context).is_err() {
-                    return;
-                }
-                next_ping = now + Duration::from_millis(u64::from(HEARTBEAT_MS));
-            }
-            if last_rx.elapsed() > Duration::from_millis(u64::from(TIMEOUT_MS)) {
-                let failure =
-                    Failure::new(ErrorCode::Timeout, format!("no record for {TIMEOUT_MS} ms"));
-                let _ = send_error(stream, &failure, context, None);
-                shared.fail(failure.detail.clone());
-                return;
-            }
-        }
+            })();
+            session_done.store(true, Ordering::Release);
+        });
     }
 }
 
@@ -989,10 +1063,12 @@ fn check_ready(
             return Err(Failure::bad_message("shm ready has no mapping"));
         }
         (Transport::Shm, Some(mapping)) => {
-            if mapping.dev != dev.to_string()
-                || mapping.ino != ino.to_string()
-                || mapping.size != size
-            {
+            // Under Proton/Wine on Linux, GetFileInformationByHandle reports
+            // VolumeSerialNumber = 0 ("0") for /dev/shm files while FileIndex
+            // and FileSize still match Linux's st_ino and st_size. The plugin
+            // also verifies the 128-bit random session id in the segment header.
+            let dev_ok = mapping.dev == dev.to_string() || mapping.dev == "0";
+            if !dev_ok || mapping.ino != ino.to_string() || mapping.size != size {
                 return Err(Failure::new(
                     ErrorCode::MappingMismatch,
                     format!(
@@ -1100,11 +1176,15 @@ enum NextRecord {
 /// the kind's cap.
 struct RecordReader {
     buffer: Vec<u8>,
+    cursor: usize,
 }
 
 impl RecordReader {
     fn new() -> Self {
-        Self { buffer: Vec::new() }
+        Self {
+            buffer: Vec::new(),
+            cursor: 0,
+        }
     }
 
     fn next(
@@ -1115,7 +1195,7 @@ impl RecordReader {
         if let Some(record) = self.take_record(context)? {
             return Ok(record);
         }
-        let mut chunk = [0u8; 4096];
+        let mut chunk = [0u8; 65536];
         match stream.read(&mut chunk) {
             Ok(0) => return Ok(NextRecord::Closed),
             Ok(n) => self.buffer.extend_from_slice(&chunk[..n]),
@@ -1134,19 +1214,29 @@ impl RecordReader {
     }
 
     fn take_record(&mut self, context: RecordContext) -> Result<Option<NextRecord>, Failure> {
-        if self.buffer.len() < ukmc_protocol::record::RECORD_HEADER_SIZE {
+        let available = self.buffer.len() - self.cursor;
+        if available < ukmc_protocol::record::RECORD_HEADER_SIZE {
             return Ok(None);
         }
-        let header =
-            RecordHeader::decode(&self.buffer[..ukmc_protocol::record::RECORD_HEADER_SIZE])
-                .map_err(Failure::from)?;
+        let start = self.cursor;
+        let header = RecordHeader::decode(
+            &self.buffer[start..start + ukmc_protocol::record::RECORD_HEADER_SIZE],
+        )
+        .map_err(Failure::from)?;
         header.check_length(context).map_err(Failure::from)?;
-        let end = ukmc_protocol::record::RECORD_HEADER_SIZE + header.length as usize;
+        let end = start + ukmc_protocol::record::RECORD_HEADER_SIZE + header.length as usize;
         if self.buffer.len() < end {
             return Ok(None);
         }
-        let payload = self.buffer[ukmc_protocol::record::RECORD_HEADER_SIZE..end].to_vec();
-        self.buffer.drain(..end);
+        let payload = self.buffer[start + ukmc_protocol::record::RECORD_HEADER_SIZE..end].to_vec();
+        self.cursor = end;
+        if self.cursor == self.buffer.len() {
+            self.buffer.clear();
+            self.cursor = 0;
+        } else if self.cursor >= 65536 {
+            self.buffer.drain(..self.cursor);
+            self.cursor = 0;
+        }
         Ok(Some(NextRecord::Record(header.kind, payload)))
     }
 }

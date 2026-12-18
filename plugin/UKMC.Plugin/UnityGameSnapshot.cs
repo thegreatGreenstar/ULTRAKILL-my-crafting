@@ -71,6 +71,15 @@ namespace UKMC.Plugin.BepInEx
                 return null;
             }
 
+            // Never publish unanchored fallback coordinates: before the block
+            // world has paired V1 with the player's current Minecraft position,
+            // raw Unity/2 coordinates would teleport the puppet across the world
+            // on F7 (for example into a cave at y = -0.5).
+            if (this.blockWorld == null || !this.blockWorld.Anchored)
+            {
+                return null;
+            }
+
             Transform view = camera.cam.transform;
             // Unity is left-handed and Minecraft right-handed: the wire uses
             // Minecraft's convention, so x is mirrored, as upstream's Coords

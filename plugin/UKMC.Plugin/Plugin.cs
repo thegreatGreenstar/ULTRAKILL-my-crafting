@@ -75,6 +75,9 @@ namespace UKMC.Plugin.BepInEx
         private ConfigEntry<bool> logProtocolRecords;
         private ConfigEntry<bool> devAutoPlay;
         private ConfigEntry<bool> devDropTest;
+        /// <summary>True when either DevAutoPlay or DevDropTest is enabled for diagnostic runs.</summary>
+        internal static bool DevDiagnosticsOn => devAutoPlayOn || devDropTestOn;
+
         private static bool devDropTestOn;
         private static int devDropTick;
         private static UnityEngine.Collider devDropCollider;
@@ -86,6 +89,20 @@ namespace UKMC.Plugin.BepInEx
         private static float nextUpdateLog;
         private static bool pauseReported;
         private static bool pauseReportKnown;
+        private static bool vsyncOverridden;
+        private static int savedVsyncCount;
+        private static int savedTargetFrameRate;
+        private static UnityEngine.Camera hiddenMainCam;
+        private static int savedMainCamMask;
+        private static UnityEngine.CameraClearFlags savedMainCamClear;
+        private static readonly System.Diagnostics.Stopwatch PerfClock = System.Diagnostics.Stopwatch.StartNew();
+        private static long perfWindowStartMs;
+        private static long perfLastFrameMs;
+        private static int perfFrames;
+        private static float perfSimDt;
+        private static long perfMaxFrameMs;
+        private static double perfDrainMs;
+        private static double perfLinkMs;
 
         private void Awake()
         {
@@ -331,11 +348,22 @@ namespace UKMC.Plugin.BepInEx
                 // is the one in focus: there the virtual devices drive. With
                 // ULTRAKILL in focus the player uses it directly.
                 feeder.SetPhysicalOff(link.V1Mode && link.Focus.Focused);
+                feeder.SetActive(link.V1Mode && link.Focus.AcceptsInput);
+
+                // Unity 2022 with vSyncCount > 0 snaps Time.deltaTime to
+                // 1/refreshRate (e.g. 1/180s). While ULTRAKILL runs behind
+                // Horizon on Wayland/DXVK, present throttling drops it to
+                // ~85-95 fps while deltaTime stays locked at 1/180s, running
+                // the entire game at ~50% slow motion. Turning VSync off while
+                // hidden restores exact 1.0x real-time deltaTime and full fps.
+                SyncBackgroundFramerate(
+                    link.V1Mode,
+                    blockWorld != null ? blockWorld.HorizonRenderFps : 0);
+                SyncHiddenMainCamera(link.V1Mode && link.Focus.Focused);
             }
             UnityFrameSource.Ensure(link);
             AutoPlay();
             DropTest();
-            link.Tick();
             if (blockWorld != null)
             {
                 // Walking in Steve mode moves the puppet away from the last
@@ -345,6 +373,12 @@ namespace UKMC.Plugin.BepInEx
                     lastV1Mode = link.V1Mode;
                     blockWorld.RequestReanchor();
                 }
+
+                // Drain before sweeping the arena and running ground nets so
+                // the section under V1 is placed on the first anchored frame.
+                long drainStart = PerfClock.ElapsedTicks;
+                blockWorld.Drain(link.V1Mode);
+                perfDrainMs += (PerfClock.ElapsedTicks - drainStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             }
 
             if (arena != null)
@@ -360,17 +394,91 @@ namespace UKMC.Plugin.BepInEx
                 blockWorld.GroundNets(link.V1Mode);
                 blockWorld.ReportGroundUnderV1();
             }
-
-            if (blockWorld != null)
-            {
-                blockWorld.Drain();
-            }
         }
 
         /// <summary>
         /// Subscribe once to scene loads. The plugin object does not survive a
         /// scene load, so the handler is static and the guard is a static flag.
         /// </summary>
+        private static void SyncBackgroundFramerate(bool v1Mode, int horizonFps)
+        {
+            if (v1Mode)
+            {
+                int target = UKMC.Plugin.Core.BlockWorld.TargetUltrakillFps(horizonFps);
+                if (!vsyncOverridden)
+                {
+                    savedVsyncCount = UnityEngine.QualitySettings.vSyncCount;
+                    savedTargetFrameRate = UnityEngine.Application.targetFrameRate;
+                    vsyncOverridden = true;
+                    Log.LogInfo(
+                        "v1 timing: overriding vSync " + savedVsyncCount + " -> 0, targetFrameRate "
+                        + savedTargetFrameRate + " -> " + target);
+                }
+
+                if (UnityEngine.QualitySettings.vSyncCount != 0)
+                {
+                    UnityEngine.QualitySettings.vSyncCount = 0;
+                }
+
+                if (UnityEngine.Application.targetFrameRate != target)
+                {
+                    UnityEngine.Application.targetFrameRate = target;
+                }
+            }
+            else if (vsyncOverridden)
+            {
+                vsyncOverridden = false;
+                UnityEngine.QualitySettings.vSyncCount = savedVsyncCount;
+                UnityEngine.Application.targetFrameRate = savedTargetFrameRate;
+                Log.LogInfo(
+                    "v1 timing: restored vSync " + savedVsyncCount + ", targetFrameRate " + savedTargetFrameRate);
+            }
+        }
+
+        private static void SyncHiddenMainCamera(bool hideWorld)
+        {
+            CameraController controller = MonoSingleton<CameraController>.Instance;
+            UnityEngine.Camera main = controller != null ? controller.cam : null;
+            if (hideWorld && main != null)
+            {
+                if (hiddenMainCam != main)
+                {
+                    RestoreHiddenMainCamera();
+                    hiddenMainCam = main;
+                    savedMainCamMask = main.cullingMask;
+                    savedMainCamClear = main.clearFlags;
+                    Log.LogInfo("v1 render: culling hidden Main Camera world while Horizon is focused");
+                }
+
+                if (main.cullingMask != 0)
+                {
+                    main.cullingMask = 0;
+                }
+
+                if (main.clearFlags != UnityEngine.CameraClearFlags.Nothing)
+                {
+                    main.clearFlags = UnityEngine.CameraClearFlags.Nothing;
+                }
+            }
+            else
+            {
+                RestoreHiddenMainCamera();
+            }
+        }
+
+        private static void RestoreHiddenMainCamera()
+        {
+            if (hiddenMainCam == null)
+            {
+                return;
+            }
+
+            hiddenMainCam.cullingMask = savedMainCamMask;
+            hiddenMainCam.clearFlags = savedMainCamClear;
+            hiddenMainCam = null;
+            Log.LogInfo("v1 render: restored Main Camera world rendering");
+        }
+
         private static void HookScenes()
         {
             if (sceneHook)
@@ -386,6 +494,7 @@ namespace UKMC.Plugin.BepInEx
             UnityEngine.SceneManagement.Scene scene,
             UnityEngine.SceneManagement.LoadSceneMode mode)
         {
+            hiddenMainCam = null;
             if (arena != null)
             {
                 arena.OnSceneLoaded();
@@ -403,12 +512,64 @@ namespace UKMC.Plugin.BepInEx
         /// </summary>
         internal static void FollowCamera()
         {
-            if (blockWorld == null || Instance == null || Instance.cameraFromMinecraft == null)
+            if (blockWorld != null && Instance != null && Instance.cameraFromMinecraft != null)
             {
-                return;
+                blockWorld.FollowMinecraftCamera(Instance.cameraFromMinecraft.Value);
             }
 
-            blockWorld.FollowMinecraftCamera(Instance.cameraFromMinecraft.Value);
+            // Send state after CameraController.LateUpdate so the pose carries
+            // this frame's updated camera position and look rotation.
+            if (link != null)
+            {
+                if (!DevDiagnosticsOn)
+                {
+                    link.Tick();
+                    return;
+                }
+
+                long linkStart = PerfClock.ElapsedTicks;
+                link.Tick();
+                perfLinkMs += (PerfClock.ElapsedTicks - linkStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+
+                long nowMs = PerfClock.ElapsedMilliseconds;
+                if (perfWindowStartMs == 0)
+                {
+                    perfWindowStartMs = nowMs;
+                    perfLastFrameMs = nowMs;
+                }
+
+                long frameGap = nowMs - perfLastFrameMs;
+                if (frameGap > perfMaxFrameMs)
+                {
+                    perfMaxFrameMs = frameGap;
+                }
+
+                perfLastFrameMs = nowMs;
+                perfFrames++;
+                perfSimDt += UnityEngine.Time.deltaTime;
+                long elapsedMs = nowMs - perfWindowStartMs;
+                if (elapsedMs >= 2000 && link.V1Mode)
+                {
+                    double realSec = elapsedMs / 1000.0;
+                    Log.LogInfo(
+                        "uk perf: " + (perfFrames / realSec).ToString("0.0") + " fps"
+                        + ", sim_dt " + perfSimDt.ToString("0.00") + "s/" + realSec.ToString("0.00") + "s"
+                        + ", max_frame " + perfMaxFrameMs + " ms"
+                        + ", drain " + perfDrainMs.ToString("0.0") + " ms"
+                        + ", link " + perfLinkMs.ToString("0.0") + " ms"
+                        + ", vSync " + UnityEngine.QualitySettings.vSyncCount
+                        + ", targetFps " + UnityEngine.Application.targetFrameRate
+                        + ", timeScale " + UnityEngine.Time.timeScale.ToString("0.00")
+                        + ", maxDt " + UnityEngine.Time.maximumDeltaTime.ToString("0.000")
+                        + ", gc " + GC.CollectionCount(0) + "/" + GC.CollectionCount(1) + "/" + GC.CollectionCount(2));
+                    perfWindowStartMs = nowMs;
+                    perfFrames = 0;
+                    perfSimDt = 0f;
+                    perfMaxFrameMs = 0;
+                    perfDrainMs = 0;
+                    perfLinkMs = 0;
+                }
+            }
         }
 
         /// <summary>
@@ -541,6 +702,7 @@ namespace UKMC.Plugin.BepInEx
             }
 
             if (nm != null && nm.rb != null
+                && (blockWorld == null || !blockWorld.IsHolding)
                 && nm.rb.constraints != UnityEngine.RigidbodyConstraints.FreezeRotation)
             {
                 Log.LogInfo("dev autoplay: constraints " + nm.rb.constraints + " -> FreezeRotation");

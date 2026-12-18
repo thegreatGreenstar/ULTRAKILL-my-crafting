@@ -77,6 +77,18 @@ namespace UKMC.Plugin.BepInEx
             get { return this.anchor.IsSet; }
         }
 
+        /// <summary>Whether V1 is currently frozen waiting for the ground section to place.</summary>
+        public bool IsHolding
+        {
+            get { return this.held; }
+        }
+
+        /// <summary>Horizon's last reported render rate in frames per second, or 0 if unknown.</summary>
+        public int HorizonRenderFps
+        {
+            get { return this.world.HorizonRenderFps; }
+        }
+
         /// <summary>
         /// A ULTRAKILL position in Minecraft coordinates through the pairing,
         /// or null before one exists. The anchor itself mirrors x.
@@ -161,6 +173,11 @@ namespace UKMC.Plugin.BepInEx
         /// </summary>
         public void ReportGroundUnderV1()
         {
+            if (!UkmcPlugin.DevDiagnosticsOn)
+            {
+                return;
+            }
+
             if (Time.realtimeSinceStartup < this.nextGroundLog)
             {
                 return;
@@ -314,7 +331,7 @@ namespace UKMC.Plugin.BepInEx
                 + ", column " + (anchored ? this.Column(bx, by, bz) : "none")
                 + ", puppet column " + (player != null ? this.Column(player[0], player[1], player[2]) : "none"));
 
-            if (headY - feetY < 2f && anchored)
+            if (UkmcPlugin.DevAutoPlayOn && headY - feetY < 2f && anchored)
             {
                 string path = System.IO.Path.Combine(
                     Application.persistentDataPath, "ukmc-dump.txt");
@@ -366,6 +383,7 @@ namespace UKMC.Plugin.BepInEx
             this.RecheckGround(v1);
             if (v1 == null)
             {
+                this.ReleaseHold(MonoSingleton<NewMovement>.Instance);
                 this.hasLastCenter = false;
                 return;
             }
@@ -386,6 +404,11 @@ namespace UKMC.Plugin.BepInEx
         /// </summary>
         private void LogMapping(NewMovement v1)
         {
+            if (!UkmcPlugin.DevDiagnosticsOn)
+            {
+                return;
+            }
+
             if (Time.realtimeSinceStartup < this.nextMapLog)
             {
                 return;
@@ -461,8 +484,14 @@ namespace UKMC.Plugin.BepInEx
 
                 this.held = true;
                 this.holdDeadline = Time.realtimeSinceStartup + 10f;
-                this.savedConstraints = player.rb.constraints;
-                this.savedVelocity = player.rb.velocity;
+                // Never snapshot FreezeAll as the restore target (for example
+                // if a previous hold was interrupted by a reanchor). Always
+                // start a fresh pairing stationary so stale void-fall velocity
+                // from Steve mode never slams V1 into the Minecraft floor.
+                this.savedConstraints = player.rb.constraints == RigidbodyConstraints.FreezeAll
+                    ? RigidbodyConstraints.FreezeRotation
+                    : player.rb.constraints;
+                this.savedVelocity = Vector3.zero;
                 player.rb.velocity = Vector3.zero;
                 player.rb.constraints = RigidbodyConstraints.FreezeAll;
                 UkmcPlugin.Log.LogInfo(
@@ -476,12 +505,27 @@ namespace UKMC.Plugin.BepInEx
                 return;
             }
 
-            this.held = false;
+            this.ReleaseHold(player);
             this.holdDone = true;
-            player.rb.constraints = this.savedConstraints;
-            player.rb.velocity = this.savedVelocity;
             UkmcPlugin.Log.LogInfo(
                 "ground: released V1, section placed " + placed + ", below " + this.holdBelow);
+        }
+
+        private void ReleaseHold(NewMovement player)
+        {
+            if (!this.held)
+            {
+                return;
+            }
+
+            this.held = false;
+            if (player != null && player.rb != null)
+            {
+                player.rb.constraints = this.savedConstraints == RigidbodyConstraints.FreezeAll
+                    ? RigidbodyConstraints.FreezeRotation
+                    : this.savedConstraints;
+                player.rb.velocity = this.savedVelocity;
+            }
         }
 
         private bool SectionUnderFeet(NewMovement player)
@@ -493,8 +537,8 @@ namespace UKMC.Plugin.BepInEx
 
             Bounds bounds = player.playerCollider.bounds;
             int count = Physics.OverlapBoxNonAlloc(
-                new Vector3(bounds.center.x, bounds.min.y + 0.1f, bounds.center.z),
-                new Vector3(0.3f, 0.15f, 0.3f),
+                new Vector3(bounds.center.x, bounds.min.y, bounds.center.z),
+                new Vector3(0.35f, 0.25f, 0.35f),
                 this.overlap,
                 Quaternion.identity,
                 ~0,
@@ -502,6 +546,21 @@ namespace UKMC.Plugin.BepInEx
             for (int index = 0; index < count; index++)
             {
                 if (this.IsBlocks(this.overlap[index]))
+                {
+                    return true;
+                }
+            }
+
+            int rayCount = Physics.RaycastNonAlloc(
+                bounds.center,
+                Vector3.down,
+                this.hitBuffer,
+                bounds.extents.y + 0.5f,
+                ~0,
+                QueryTriggerInteraction.Ignore);
+            for (int index = 0; index < rayCount; index++)
+            {
+                if (this.IsBlocks(this.hitBuffer[index].collider))
                 {
                     return true;
                 }
@@ -881,12 +940,19 @@ namespace UKMC.Plugin.BepInEx
 
             this.objects.Clear();
             this.rebuilt.Clear();
+            this.emptyMeshes.Clear();
             this.anchor.Clear();
+            this.held = false;
+            this.holdDone = false;
             this.placed = 0;
+            // The scene unload destroyed every section GameObject, but the
+            // link's block cache still holds the data. Re-queue all cached
+            // sections so none are permanently lost in the new scene.
+            this.world.MarkAllPending();
         }
 
         /// <summary>Main-thread work: apply removals, then mesh within budget.</summary>
-        public void Drain()
+        public void Drain(bool v1Mode)
         {
             uint id = this.world.WorldId;
             if (id != this.shownWorld)
@@ -906,29 +972,58 @@ namespace UKMC.Plugin.BepInEx
                 this.Destroy(key, "unloaded");
             }
 
+            if (!v1Mode)
+            {
+                // Keep Minecraft colliders off in Steve mode so ULTRAKILL's
+                // own level and elevator intro run unobstructed.
+                this.ReleaseHold(MonoSingleton<NewMovement>.Instance);
+                this.SetSectionsActive(false);
+                return;
+            }
+
+            this.SetSectionsActive(true);
+
             if (!this.anchor.IsSet || this.reanchor)
             {
                 this.reanchor = false;
+                this.ReleaseHold(MonoSingleton<NewMovement>.Instance);
                 this.anchor.Clear();
-                this.held = false;
                 this.holdDone = false;
                 this.TryAnchor();
+                if (this.anchor.IsSet)
+                {
+                    this.RepositionAll();
+                    this.world.MarkMissingPending(this.objects.Keys);
+                }
             }
 
             if (this.anchor.IsSet)
             {
                 var watch = Stopwatch.StartNew();
+                float budget = this.held ? FrameBudgetMs : 2f;
+                int maxSections = this.held ? 16 : 2;
                 SectionKey section;
                 SectionMesh mesh;
-                while (watch.Elapsed.TotalMilliseconds < FrameBudgetMs
+                int applied = 0;
+                while (applied < maxSections
+                    && watch.Elapsed.TotalMilliseconds < budget
                     && this.world.TryTakeNearest(out section, out mesh))
                 {
                     this.Apply(section, mesh);
                     this.placed++;
+                    applied++;
+                }
+
+                // Only force an immediate full-scene SyncTransforms while held
+                // waiting for the ground section; normal streaming lets Unity
+                // sync once per FixedUpdate without stalling the main thread.
+                if (applied > 0 && this.held)
+                {
+                    Physics.SyncTransforms();
                 }
             }
 
-            if (Time.realtimeSinceStartup >= this.nextReport)
+            if (UkmcPlugin.DevDiagnosticsOn && Time.realtimeSinceStartup >= this.nextReport)
             {
                 this.nextReport = Time.realtimeSinceStartup + 5f;
                 string own = "no player";
@@ -1009,6 +1104,15 @@ namespace UKMC.Plugin.BepInEx
                 || scene.IndexOf("Menu", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 this.LogAnchorWait("timeScale " + Time.timeScale + ", scene " + scene);
+                return;
+            }
+
+            // Wait for ULTRAKILL's level intro / elevator drop to finish so
+            // Minecraft's floor never catches V1 mid-drop before movement is
+            // activated.
+            if (!v1.activated)
+            {
+                this.LogAnchorWait("player not activated yet in " + scene);
                 return;
             }
 
@@ -1115,15 +1219,10 @@ namespace UKMC.Plugin.BepInEx
                     mesh.Vertices[i * 3 + 2] * BlockAnchor.UnitsPerBlock);
             }
 
-            var triangles = new int[mesh.Triangles.Count];
-            for (int t = 0; t + 2 < mesh.Triangles.Count; t += 3)
-            {
-                // Mirroring reverses winding. Swapping two corners keeps front
-                // faces outward, which raycasts against the collider need.
-                triangles[t] = mesh.Triangles[t];
-                triangles[t + 1] = mesh.Triangles[t + 2];
-                triangles[t + 2] = mesh.Triangles[t + 1];
-            }
+            // BlockMesher emits clockwise triangles in right-handed space;
+            // mirroring X into Unity's left-handed space makes those exact
+            // indices wind clockwise seen from outside (outward front faces).
+            var triangles = mesh.Triangles.ToArray();
 
             entry.Mesh.vertices = vertices;
             entry.Mesh.triangles = triangles;
@@ -1155,6 +1254,53 @@ namespace UKMC.Plugin.BepInEx
                 UnityEngine.Object.Destroy(entry.Mesh);
                 this.objects.Remove(key);
             }
+        }
+
+        private bool sectionsActive = true;
+
+        private void SetSectionsActive(bool active)
+        {
+            if (this.sectionsActive == active)
+            {
+                return;
+            }
+
+            this.sectionsActive = active;
+            foreach (SectionObject entry in this.objects.Values)
+            {
+                if (entry.Go != null)
+                {
+                    entry.Go.SetActive(active);
+                }
+            }
+
+            Physics.SyncTransforms();
+        }
+
+        private void RepositionAll()
+        {
+            if (!this.anchor.IsSet || this.objects.Count == 0)
+            {
+                return;
+            }
+
+            foreach (KeyValuePair<SectionKey, SectionObject> pair in this.objects)
+            {
+                if (pair.Value.Go == null)
+                {
+                    continue;
+                }
+
+                float x, y, z;
+                this.anchor.Map(
+                    pair.Key.X * SectionMesher.Side,
+                    pair.Key.Y * SectionMesher.Side,
+                    pair.Key.Z * SectionMesher.Side,
+                    out x, out y, out z);
+                pair.Value.Go.transform.position = new Vector3(x, y, z);
+            }
+
+            Physics.SyncTransforms();
         }
 
         private void Clear()

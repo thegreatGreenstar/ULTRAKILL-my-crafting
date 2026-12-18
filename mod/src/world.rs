@@ -77,6 +77,14 @@ impl Streamer {
         inner.next_block = 0;
     }
 
+    // TODO(#65, protocol v2): When fluid streaming lands as a per-cell section
+    // plane, send fluid level/slope data atomically with each section so the
+    // plugin can generate sloped slide surfaces for flowing water (e.g. staircase
+    // waterfalls) while keeping full-depth and straight-down water non-solid so
+    // V1 submerges into it. Never add a separate out-of-band fluid message.
+    // Invariant (#63): Always chunk SectionUnload into <= 256 entries per message,
+    // omit boxes for Cube/Empty, and clamp custom boxes to 0..=1 (max 16).
+
     /// Mark a section dirty after an authoritative block change.
     pub fn block_changed(&self, pos: BlockPos) {
         self.inner
@@ -126,6 +134,7 @@ impl Streamer {
             pos,
             rot,
             sky_light,
+            render_fps: crate::measured_render_fps(),
         }));
         inner.player = Some((pos, rot));
         inner.last_player = Some((pos, rot, now));
@@ -175,10 +184,14 @@ impl Streamer {
             });
         }
         if !unloaded.is_empty() {
-            link.outbox().send(Message::SectionUnload(SectionUnload {
-                world_id: world,
-                sections: unloaded,
-            }));
+            // Protocol v1 caps section_unload.sections at 256 entries per
+            // message, while a full 9x9x5 streaming box holds 405 sections.
+            for chunk in unloaded.chunks(256) {
+                link.outbox().send(Message::SectionUnload(SectionUnload {
+                    world_id: world,
+                    sections: chunk.to_vec(),
+                }));
+            }
         }
 
         // This tick's work: dirty sections first, then new ones, nearest first.
@@ -430,30 +443,17 @@ fn define_block(
                     origin[2] as f64 + 1.0,
                 ],
             )
-            .map(|found| {
-                found
-                    .iter()
-                    .map(|b| {
-                        [
-                            (b[0] - origin[0] as f64) as f32,
-                            (b[1] - origin[1] as f64) as f32,
-                            (b[2] - origin[2] as f64) as f32,
-                            (b[3] - origin[0] as f64) as f32,
-                            (b[4] - origin[1] as f64) as f32,
-                            (b[5] - origin[2] as f64) as f32,
-                        ]
-                    })
-                    .collect::<Vec<[f32; 6]>>()
-            });
+            .map(|found| clamp_boxes(&found, origin));
     }
 
     // A failed collision read keeps the block solid: colliding too much beats
-    // falling through the world.
-    let (solid, shape) = match &boxes {
-        None => (true, BlockShape::Cube),
-        Some(found) if found.is_empty() => (false, BlockShape::Empty),
-        Some(found) if found.len() == 1 && is_full(found[0]) => (true, BlockShape::Cube),
-        Some(_) => (true, BlockShape::Custom),
+    // falling through the world. Full cubes and empty blocks omit `boxes` so
+    // the wire stays compact and the mesher treats them as full-cell cubes.
+    let (solid, shape, boxes) = match boxes {
+        None => (true, BlockShape::Cube, None),
+        Some(found) if found.is_empty() => (false, BlockShape::Empty, None),
+        Some(found) if found.len() == 1 && is_full(found[0]) => (true, BlockShape::Cube, None),
+        Some(found) => (true, BlockShape::Custom, Some(found)),
     };
     BlockDef {
         id,
@@ -466,6 +466,29 @@ fn define_block(
 
 fn is_full(b: [f32; 6]) -> bool {
     b[0] <= 0.0 && b[1] <= 0.0 && b[2] <= 0.0 && b[3] >= 1.0 && b[4] >= 1.0 && b[5] >= 1.0
+}
+
+/// Convert world-space collision boxes returned for a block cell into valid
+/// protocol block-local boxes in `0..=1`, dropping empty neighbor touches and
+/// capping at the protocol maximum of 16 boxes.
+fn clamp_boxes(found: &[[f64; 6]], origin: [i32; 3]) -> Vec<[f32; 6]> {
+    found
+        .iter()
+        .filter_map(|b| {
+            let x0 = ((b[0] - origin[0] as f64) as f32).clamp(0.0, 1.0);
+            let y0 = ((b[1] - origin[1] as f64) as f32).clamp(0.0, 1.0);
+            let z0 = ((b[2] - origin[2] as f64) as f32).clamp(0.0, 1.0);
+            let x1 = ((b[3] - origin[0] as f64) as f32).clamp(0.0, 1.0);
+            let y1 = ((b[4] - origin[1] as f64) as f32).clamp(0.0, 1.0);
+            let z1 = ((b[5] - origin[2] as f64) as f32).clamp(0.0, 1.0);
+            if x1 > x0 && y1 > y0 && z1 > z0 {
+                Some([x0, y0, z0, x1, y1, z1])
+            } else {
+                None
+            }
+        })
+        .take(16)
+        .collect()
 }
 
 /// FNV-1a over the payload, enough to skip identical section resends.
@@ -579,5 +602,21 @@ mod tests {
     fn hash_is_stable_and_distinct() {
         assert_eq!(payload_hash(b"abc"), payload_hash(b"abc"));
         assert_ne!(payload_hash(b"abc"), payload_hash(b"abd"));
+    }
+
+    #[test]
+    fn clamp_boxes_keeps_valid_unit_ranges_and_drops_neighbour_touches() {
+        let origin = [10, 64, -5];
+        let boxes = clamp_boxes(
+            &[
+                // Fence taller than 1 block (y1 = 1.5 -> clamped to 1.0).
+                [10.375, 64.0, -4.625, 10.625, 65.5, -4.375],
+                // Neighbouring block below touching the bottom face (y in -1..0 -> dropped).
+                [10.0, 63.0, -5.0, 11.0, 64.0, -4.0],
+            ],
+            origin,
+        );
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(boxes[0], [0.375, 0.0, 0.375, 0.625, 1.0, 0.625]);
     }
 }

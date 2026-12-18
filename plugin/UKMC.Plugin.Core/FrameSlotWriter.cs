@@ -110,6 +110,23 @@ namespace UKMC.Plugin
         /// <summary>Build and validate one slot image for <paramref name="frameId"/>.</summary>
         public byte[] BuildSlot(ulong frameId, IList<FramePlane> planes)
         {
+            var slot = new byte[this.limits.SlotStride];
+            this.BuildSlotInto(frameId, planes, slot);
+            return slot;
+        }
+
+        /// <summary>
+        /// Build and validate one slot image into a caller-owned buffer of size
+        /// <c>SlotStride</c>, avoiding per-frame 2.36 MB GC allocations on SHM.
+        /// </summary>
+        public void BuildSlotInto(ulong frameId, IList<FramePlane> planes, byte[] slot)
+        {
+            if (slot == null || slot.Length != this.limits.SlotStride)
+            {
+                throw ProtocolException.FrameInvalid(
+                    "destination slot buffer length must equal " + this.limits.SlotStride);
+            }
+
             if (frameId == 0)
             {
                 throw ProtocolException.FrameInvalid("frame id is 0");
@@ -208,7 +225,6 @@ namespace UKMC.Plugin
                 Planes = descriptors,
             };
 
-            var slot = new byte[this.limits.SlotStride];
             byte[] headerBytes = header.Encode();
             Array.Copy(headerBytes, slot, headerBytes.Length);
             for (int index = 0; index < descriptors.Count; index++)
@@ -221,9 +237,14 @@ namespace UKMC.Plugin
                     descriptors[index].ByteLength);
             }
 
+            // Zero any trailing alignment padding past the last plane.
+            if (offset < this.limits.SlotStride)
+            {
+                Array.Clear(slot, (int)offset, (int)(this.limits.SlotStride - offset));
+            }
+
             // The same validator the Horizon side runs: fail closed on our own bug.
             FrameValidation.ValidateSlot(slot, this.limits);
-            return slot;
         }
 
         private static bool IsValidPair(PlaneFormat format, PlanePurpose purpose)
