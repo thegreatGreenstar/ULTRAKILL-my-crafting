@@ -163,6 +163,7 @@ All in `crates/horizon-mod-vocab/src/host/` [HORIZON-API]:
 * `set_mapping_down(key, down)` and `click_mapping(key)` drive vanilla mappings such as `key.forward` and `key.jump`.
 * No client-side position setter, teleport, fly or spectator setter was found. `player_may_fly` and `player_is_spectator` are read-only.
 * `camera_pose` sets the drawn camera position and yaw and pitch. "Only the picture, the sound's listener and the billboards facing the camera follow it." Read it with `ClientHost::camera()`. Related calls: `set_camera_type`, `set_camera_entity`.
+* Gap to refile upstream, kept here as an off-topic note for the maintainer to review and file in their own words: there is no way to turn off a player's block collision while another authority drives it. `entity_set_no_physics` is refused for players because `Player.tick` rewrites the flag from the spectator state every tick, and the client backend has no equivalent (`entities.rs`, pinned SDK). UKPassthrough reaches the same state with a Java `PlayerMixin` [UKP], which a native mod cannot ship. Until Horizon exposes a player collision or noPhysics hook, the puppet is held out of walls instead of being made non-physical (see [design.md](design.md#decisions-log)).
 
 ## Threading
 

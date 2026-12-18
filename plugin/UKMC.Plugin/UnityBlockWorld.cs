@@ -143,9 +143,16 @@ namespace UKMC.Plugin.BepInEx
         private bool hasLastCenter;
         private int liftProbe;
         private Vector3 lastCenter;
+        private readonly ClipTracker clip = new ClipTracker();
+        private Vector3 lastClipCenter;
+        private readonly MoveWatch move = new MoveWatch();
+        private float nextLiftTime;
 
         /// <summary>How far past the capsule a stale ground check still counts.</summary>
         private const float GroundSlack = 0.1f;
+
+        /// <summary>Seconds between two lifts, so a bad surface cannot climb.</summary>
+        private const float LiftCooldown = 0.5f;
 
         /// <summary>GroundCheckGroup's private list of checks, as upstream reads it.</summary>
         private static readonly HarmonyLib.AccessTools.FieldRef<GroundCheckGroup, List<GroundCheck>> GroundChecks =
@@ -385,6 +392,7 @@ namespace UKMC.Plugin.BepInEx
             {
                 this.ReleaseHold(MonoSingleton<NewMovement>.Instance);
                 this.hasLastCenter = false;
+                this.move.Reset();
                 return;
             }
 
@@ -392,6 +400,7 @@ namespace UKMC.Plugin.BepInEx
             this.KeepGroundHonest(v1);
             this.HoldForStreaming(v1);
             this.LiftOutOfBlocks(v1);
+            this.WatchMove(v1);
             this.LogMapping(v1);
         }
 
@@ -784,11 +793,24 @@ namespace UKMC.Plugin.BepInEx
                     this.anchor, bounds.center.x, bounds.center.y, bounds.center.z, 16f, out surface);
             }
 
+            bool penetrating = false;
             if (!found)
             {
-                if (!buried && !this.CapsulePenetrates(capsule))
+                if (!buried)
                 {
-                    return;
+                    penetrating = this.CapsulePenetrates(capsule);
+                    if (!penetrating)
+                    {
+                        ClipEntry free = this.clip.Note(false, Time.realtimeSinceStartup);
+                        if (free.ClearedAfter >= 10)
+                        {
+                            UkmcPlugin.Log.LogInfo(
+                                "ground: V1 stopped clipping after " + free.ClearedAfter
+                                + " frames at " + this.MinecraftPosition(this.lastClipCenter));
+                        }
+
+                        return;
+                    }
                 }
 
                 Vector3 from = new Vector3(bounds.center.x, bounds.max.y + 64f, bounds.center.z);
@@ -820,6 +842,43 @@ namespace UKMC.Plugin.BepInEx
             }
 
             float raise = surface - bounds.min.y + 0.02f;
+            if (penetrating)
+            {
+                // The grace frame and its line come from one state machine, so
+                // the logged frame is always the deciding one.
+                this.lastClipCenter = bounds.center;
+                bool centerInside = this.CapsuleCenterInside(capsule);
+                ClipEntry entry = this.clip.Note(true, Time.realtimeSinceStartup);
+                if (entry.LogFirst)
+                {
+                    UkmcPlugin.Log.LogInfo(
+                        "ground: V1 clipped into a section at " + this.MinecraftPosition(bounds.center)
+                        + ", center inside " + centerInside
+                        + ", would lift " + raise.ToString("0.00")
+                        + (entry.Suppressed > 0 ? " (" + entry.Suppressed + " recent clip(s) not shown)" : string.Empty)
+                        + ", one grace frame");
+                }
+                else if (entry.LogAgain)
+                {
+                    UkmcPlugin.Log.LogInfo(
+                        "ground: V1 still clipped at " + this.MinecraftPosition(bounds.center)
+                        + ", center inside " + centerInside
+                        + " after " + entry.Streak
+                        + " frames, would lift " + raise.ToString("0.00"));
+                }
+
+                if (entry.Grace)
+                {
+                    return;
+                }
+
+                // A side graze is ULTRAKILL's own collision to resolve; only a
+                // body whose center is inside the section is really buried.
+                if (!centerInside)
+                {
+                    return;
+                }
+            }
             liftProbe++;
             if (liftProbe % 120 == 0)
             {
@@ -830,10 +889,34 @@ namespace UKMC.Plugin.BepInEx
                     + " raise " + raise.ToString("0.00"));
             }
 
-            if (!found || raise <= 0.05f || raise > 16f)
+            if (!found || raise <= 0.05f)
             {
                 return;
             }
+
+            // A side wall can present a top face far above; refusing the big
+            // raise is what stops a clip from climbing the wall frame by frame.
+            float maxRaise = buried ? 16f : 4f;
+            if (raise > maxRaise)
+            {
+                if (Time.realtimeSinceStartup >= this.nextLiftTime)
+                {
+                    this.nextLiftTime = Time.realtimeSinceStartup + LiftCooldown;
+                    UkmcPlugin.Log.LogInfo(
+                        "ground: refused a lift of " + raise.ToString("0.00")
+                        + " at " + this.MinecraftPosition(bounds.center)
+                        + ", over the " + maxRaise.ToString("0.0") + " cap");
+                }
+
+                return;
+            }
+
+            if (Time.realtimeSinceStartup < this.nextLiftTime)
+            {
+                return;
+            }
+
+            this.nextLiftTime = Time.realtimeSinceStartup + LiftCooldown;
 
             Vector3 position = player.transform.position + Vector3.up * raise;
             player.transform.position = position;
@@ -845,7 +928,55 @@ namespace UKMC.Plugin.BepInEx
             }
 
             ForceGroundChecks(player);
-            UkmcPlugin.Log.LogInfo("ground: lifted V1 out of a section by " + raise.ToString("0.00"));
+            UkmcPlugin.Log.LogInfo(
+                "ground: lifted V1 out of a section at " + this.MinecraftPosition(position)
+                + " by " + raise.ToString("0.00"));
+        }
+
+        /// <summary>
+        /// V1's position in Minecraft's block coordinates for the clip log,
+        /// through the same mapping the pose and combat paths use.
+        /// </summary>
+        private string MinecraftPosition(Vector3 position)
+        {
+            Vector3? mapped = this.MapToMinecraft(position);
+            if (!mapped.HasValue)
+            {
+                return "unmapped";
+            }
+
+            return "[" + mapped.Value.x.ToString("0.00")
+                + "," + mapped.Value.y.ToString("0.00")
+                + "," + mapped.Value.z.ToString("0.00") + "]";
+        }
+
+        /// <summary>
+        /// Flag a movement the world cannot explain: more than
+        /// <see cref="MoveWatch.MaxDistance"/> blocks inside one second. A clip
+        /// that resolves the wrong way shows here with the positions that
+        /// decided it.
+        /// </summary>
+        private void WatchMove(NewMovement v1)
+        {
+            if (v1 == null || v1.transform == null)
+            {
+                this.move.Reset();
+                return;
+            }
+
+            Vector3 position = v1.transform.position;
+            MoveReport report = this.move.Note(position.x, position.y, position.z, Time.realtimeSinceStartup);
+            if (!report.Excessive)
+            {
+                return;
+            }
+
+            UkmcPlugin.Log.LogWarning(
+                "ground: V1 moved " + report.Distance.ToString("0.0")
+                + " blocks in " + report.Seconds.ToString("0.00") + " s from "
+                + this.MinecraftPosition(new Vector3(report.FromX, report.FromY, report.FromZ))
+                + " to " + this.MinecraftPosition(new Vector3(report.ToX, report.ToY, report.ToZ))
+                + ", velocity " + (v1.rb != null ? v1.rb.velocity.ToString() : "no rb"));
         }
 
         /// <summary>
@@ -864,6 +995,31 @@ namespace UKMC.Plugin.BepInEx
                 p2,
                 Mathf.Max(0.01f, capsule.radius - 0.05f),
                 this.overlap,
+                ~0,
+                QueryTriggerInteraction.Ignore);
+            for (int index = 0; index < count; index++)
+            {
+                if (this.IsBlocks(this.overlap[index]))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// The capsule's centre sits inside one of our section colliders: the
+        /// difference between a wall graze and a body really buried.
+        /// </summary>
+        private bool CapsuleCenterInside(CapsuleCollider capsule)
+        {
+            Bounds bounds = capsule.bounds;
+            int count = Physics.OverlapBoxNonAlloc(
+                bounds.center,
+                Vector3.one * 0.05f,
+                this.overlap,
+                Quaternion.identity,
                 ~0,
                 QueryTriggerInteraction.Ignore);
             for (int index = 0; index < count; index++)
@@ -1058,30 +1214,6 @@ namespace UKMC.Plugin.BepInEx
                     + ", timeScale " + Time.timeScale
                     + ", scene " + SceneHelper.CurrentScene);
             }
-        }
-
-        /// <summary>
-        /// The test mode where Minecraft owns the view: V1's camera and body
-        /// follow the player's yaw and pitch instead of the reverse, so the mod
-        /// stops cancelling Minecraft's turn and stops mirroring V1's pose.
-        /// </summary>
-        public void FollowMinecraftCamera(bool enabled)
-        {
-            if (!enabled)
-            {
-                return;
-            }
-
-            float[] rot = this.world.PlayerRot;
-            NewMovement v1 = MonoSingleton<NewMovement>.Instance;
-            CameraController camera = MonoSingleton<CameraController>.Instance;
-            if (rot == null || rot.Length < 2 || v1 == null || camera == null || camera.cam == null)
-            {
-                return;
-            }
-
-            camera.cam.transform.rotation = Quaternion.Euler(rot[1], rot[0], 0f);
-            v1.transform.rotation = Quaternion.Euler(0f, rot[0], 0f);
         }
 
         /// <summary>
