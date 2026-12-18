@@ -105,6 +105,11 @@ namespace UKMC.Plugin
         {
         }
 
+        /// <summary>Either game's pause state changed.</summary>
+        public virtual void OnPause(Pause pause)
+        {
+        }
+
         /// <summary>One binary block section payload, exactly as received.</summary>
         public virtual void OnSection(byte[] payload)
         {

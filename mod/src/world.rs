@@ -38,7 +38,7 @@ pub struct Streamer {
 struct Inner {
     world: u32,
     dimension: String,
-    connected: bool,
+    session: u64,
     player: Option<([f64; 3], [f32; 2])>,
     last_player: Option<([f64; 3], [f32; 2], std::time::Instant)>,
     /// Payload length and hash per sent section, to skip identical resends.
@@ -135,13 +135,16 @@ impl Streamer {
     /// world-reading host calls live.
     pub fn server_tick(&self, host: &mut dyn ServerHost, link: &Link) {
         let connected = matches!(link.shared().status(), LinkStatus::Connected { .. });
+        let session = link.shared().session();
         let (world, dimension, player) = {
             let mut inner = self.inner.lock().unwrap();
-            if connected && !inner.connected {
-                // A new session: the plugin may have lost its cache, resend.
-                inner.sent.clear();
+            if inner.session != session {
+                inner.session = session;
+                // A new plugin session may have no block palette, so the
+                // sent sections and the block ids they refer to are both
+                // forgotten and sent again.
+                reset_session(&mut inner);
             }
-            inner.connected = connected;
             (inner.world, inner.dimension.clone(), inner.player)
         };
         let Some((pos, _)) = player else {
@@ -329,6 +332,16 @@ fn nearest_first(keys: &mut [[i32; 3]], focus: [i32; 3]) {
     });
 }
 
+/// A new link session may reach a plugin that restarted and lost its block
+/// palette, so the sent sections and the id table they refer to are both
+/// forgotten and sent again.
+fn reset_session(inner: &mut Inner) {
+    inner.sent.clear();
+    inner.block_ids.clear();
+    inner.next_block = 1;
+    inner.overflow_warned = false;
+}
+
 /// One section's cells as the wire palette, from per-cell protocol ids.
 ///
 /// The palette is in first-use order and unique, so air (id 0) appears at
@@ -475,6 +488,24 @@ mod tests {
         assert!(wrap_degrees(540.0) <= 180.0 && wrap_degrees(540.0) >= -180.0);
         assert!(wrap_degrees(-540.0) <= 180.0 && wrap_degrees(-540.0) >= -180.0);
         assert_eq!(wrap_degrees(90.0), 90.0);
+    }
+
+    #[test]
+    fn a_new_session_resends_block_defs() {
+        // The plugin can restart while the mod keeps running, losing its
+        // palette; a reconnect must forget the id table with the sections.
+        let mut inner = Inner::default();
+        inner.sent.insert([0, 0, 0], (1, 2));
+        inner.block_ids.insert("minecraft:stone".to_owned(), 1);
+        inner.next_block = 2;
+        inner.overflow_warned = true;
+
+        reset_session(&mut inner);
+
+        assert!(inner.sent.is_empty());
+        assert!(inner.block_ids.is_empty());
+        assert_eq!(1, inner.next_block);
+        assert!(!inner.overflow_warned);
     }
 
     #[test]

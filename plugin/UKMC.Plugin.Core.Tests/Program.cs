@@ -16,6 +16,11 @@ internal static class Program
             return 0;
         }
 
+        if (args.Length == 3 && args[0] == "--sections")
+        {
+            return SectionRun.Run(args[1], args[2]);
+        }
+
         if (args.Length >= 2 && args[0] == "--fake-horizon")
         {
             string transport = "shm";
@@ -70,6 +75,7 @@ internal static class Program
         Run("startup report describes the link", StartupReportDescribesLink);
         Run("startup report never carries a token", StartupReportHasNoSecret);
         Run("startup report rejects bad options", StartupReportRejectsBadOptions);
+        ArenaColliderTests.Register(Run);
         BlockMesherTests.Register(Run);
         BlockWorldTests.Register(Run);
         FrameTests.Register(Run);

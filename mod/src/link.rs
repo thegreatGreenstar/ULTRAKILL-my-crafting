@@ -123,6 +123,7 @@ pub struct Shared {
     frame_count: AtomicU64,
     ping_id: std::sync::atomic::AtomicU32,
     ping_ts: AtomicU64,
+    session: AtomicU64,
 }
 
 impl Shared {
@@ -133,6 +134,7 @@ impl Shared {
             frame_count: AtomicU64::new(0),
             ping_id: std::sync::atomic::AtomicU32::new(0),
             ping_ts: AtomicU64::new(0),
+            session: AtomicU64::new(0),
         }
     }
 
@@ -142,6 +144,12 @@ impl Shared {
 
     pub fn status(&self) -> LinkStatus {
         self.inner.lock().unwrap().status.clone()
+    }
+
+    /// Counts plugin connections: a new value means a new plugin instance
+    /// that may have lost everything the mod sent to the previous one.
+    pub fn session(&self) -> u64 {
+        self.session.load(Ordering::Acquire)
     }
 
     #[cfg(test)]
@@ -170,6 +178,9 @@ impl Shared {
     }
 
     fn connected(&self, protocol: u16, transport: Transport) {
+        // One more plugin instance reached us. Anything cached for the
+        // previous one may no longer exist on its side.
+        self.session.fetch_add(1, Ordering::AcqRel);
         let mut inner = self.inner.lock().unwrap();
         inner.protocol = Some(protocol);
         inner.last_error = None;
@@ -910,6 +921,9 @@ fn handle_json(
             send_message(stream, &pong, context)?;
         }
         Message::Pong(pong) => shared.note_pong(&pong),
+        Message::Pause(pause) => {
+            log::info!(target: TARGET, "ULTRAKILL paused: {}", pause.paused);
+        }
         Message::State(state) => shared.accept_state(state),
         Message::Hud(hud) => shared.accept_hud(hud),
         Message::SwitchAck(ack) => shared.accept_switch_ack(ack),

@@ -6,6 +6,7 @@
 //! `docs/protocol.md`. This crate owns the link, the V1 picture and HUD, input
 //! capture and the V1/Steve switch. The ULTRAKILL side lives under `plugin/`.
 
+mod dev;
 mod frame;
 mod hud;
 mod input;
@@ -15,6 +16,7 @@ mod puppet;
 mod settings;
 mod world;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hud::Overlay;
@@ -22,19 +24,23 @@ use input::Input;
 use link::{Link, LinkConfig, LinkStatus, TARGET};
 use mod_api::{
     BlockChangedEvent, CameraPoseEvent, ClientHost, ClientSetupEvent, ClientStoppingEvent,
-    ClientTickPostEvent, ComputeFovEvent, Flow, GuiRenderPostEvent, Hooks, InputKeyEvent,
-    KeyAction, KeyMappingPreEvent, KeyRegistration, LevelHost, MouseButtonPreEvent,
+    ClientTickPostEvent, ComputeFovEvent, Flow, GuiRenderPostEvent, Hooks, HumanoidPart,
+    InputKeyEvent, KeyAction, KeyMappingPreEvent, KeyRegistration, LevelHost, MouseButtonPreEvent,
     MouseScrollingEvent, MovementInputEvent, PlayerTurnEvent, Registrar, RegistrationContext,
-    RenderHandEvent, ScreenKeyPressedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
-    ServerHost, ServerTickEvent, Text,
+    RenderHandEvent, RenderPlayerPreEvent, ScreenKeyPressedPreEvent, ScreenMouseScrolledPreEvent,
+    ScreenRenderPostEvent, ServerHost, ServerTickEvent, Text,
 };
 use picture::Picture;
 use puppet::Puppet;
 use settings::{Settings, mode};
-use ukmc_protocol::message::{Focus, Message, SwitchReason, World, WorldClose, WorldMode};
+use ukmc_protocol::message::{Focus, Message, Pause, SwitchReason, World, WorldClose, WorldMode};
 
 /// The mod id: the owner of the key mappings, textures and mod screen.
 pub const MOD_ID: &str = "ukmc_horizon";
+
+/// The local pause state last sent, and whether one was sent yet.
+static PAUSE: AtomicBool = AtomicBool::new(false);
+static PAUSE_KNOWN: AtomicBool = AtomicBool::new(false);
 
 #[derive(Default)]
 struct Mod {
@@ -108,11 +114,21 @@ impl Hooks for Mod {
         self.settings.tick(host);
         self.sync_world(host);
         self.streamer.client_tick(host, &self.link);
+        dev::client_tick(&self.link, &self.settings);
         self.sync_mode();
         self.link.outbox().set_focus(Focus {
             focused: host.window_focused(),
             playing: input::play_surface(host.playing(), host.mod_screen() == Some(MOD_ID)),
         });
+        // The pause state goes one way for now: ULTRAKILL can be paused from
+        // here, but the API cannot force Minecraft to pause (no key or screen
+        // injection), so the plugin's own pause is only recorded over there.
+        let paused = host.is_paused();
+        let known = PAUSE_KNOWN.swap(true, Ordering::AcqRel);
+        let previous = PAUSE.swap(paused, Ordering::AcqRel);
+        if !known || previous != paused {
+            self.link.outbox().send(Message::Pause(Pause { paused }));
+        }
         self.report_status(host);
         self.fallback_after_switch(host);
         self.input.tick(host, &self.link, &self.settings);
@@ -200,6 +216,32 @@ impl Hooks for Mod {
         } else {
             Flow::Continue
         }
+    }
+
+    /// While V1 drives, the player is V1, so Steve's model is not drawn.
+    fn render_player_pre(
+        &self,
+        _host: &dyn ClientHost,
+        event: &mut RenderPlayerPreEvent<'_>,
+    ) -> Flow {
+        if !event.who.local || !Puppet::driving(&self.link, &self.settings) {
+            return Flow::Continue;
+        }
+
+        for part in [
+            HumanoidPart::Head,
+            HumanoidPart::Hat,
+            HumanoidPart::Body,
+            HumanoidPart::Jacket,
+            HumanoidPart::RightArm,
+            HumanoidPart::LeftArm,
+            HumanoidPart::RightLeg,
+            HumanoidPart::LeftLeg,
+        ] {
+            event.hidden.hide(part);
+        }
+
+        Flow::Continue
     }
 
     fn screen_key_pressed_pre(

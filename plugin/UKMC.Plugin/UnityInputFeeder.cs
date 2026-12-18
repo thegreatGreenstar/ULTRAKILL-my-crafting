@@ -33,6 +33,15 @@ namespace UKMC.Plugin.BepInEx
         private Mouse mouse;
         private bool started;
         private bool warned;
+        private readonly List<InputDevice> switchedOff = new List<InputDevice>();
+        private bool physicalOff;
+        private int updates;
+
+        /// <summary>How many times the queued device state was flushed.</summary>
+        public int Updates
+        {
+            get { return this.updates; }
+        }
 
         /// <summary>
         /// Add the virtual devices once the game's Input System is up.
@@ -127,6 +136,53 @@ namespace UKMC.Plugin.BepInEx
             }
         }
 
+        /// <summary>
+        /// Turn the real keyboard and mouse off while V1 drives: the game's
+        /// bindings resolve to them otherwise and the virtual devices are
+        /// never read. Upstream does the same (InputFeeder.cs, "the real ones
+        /// would double up whatever Minecraft forwards").
+        /// </summary>
+        public void SetPhysicalOff(bool off)
+        {
+            if (off == this.physicalOff || !this.started)
+            {
+                return;
+            }
+
+            if (off)
+            {
+                foreach (InputDevice device in InputSystem.devices)
+                {
+                    if ((device is Keyboard || device is Mouse)
+                        && device != this.keyboard
+                        && device != this.mouse
+                        && device.enabled)
+                    {
+                        InputSystem.DisableDevice(device);
+                        this.switchedOff.Add(device);
+                    }
+                }
+
+                this.keyboard.MakeCurrent();
+                this.mouse.MakeCurrent();
+                this.physicalOff = true;
+            }
+            else
+            {
+                foreach (InputDevice device in this.switchedOff)
+                {
+                    if (device.added)
+                    {
+                        InputSystem.EnableDevice(device);
+                        device.MakeCurrent();
+                    }
+                }
+
+                this.switchedOff.Clear();
+                this.physicalOff = false;
+            }
+        }
+
         public void ReleaseAll()
         {
             lock (this.gate)
@@ -151,6 +207,7 @@ namespace UKMC.Plugin.BepInEx
                 return;
             }
 
+            this.SetPhysicalOff(false);
             InputSystem.onBeforeUpdate -= this.OnBeforeUpdate;
             if (this.keyboard != null && this.keyboard.added)
             {
@@ -176,6 +233,7 @@ namespace UKMC.Plugin.BepInEx
 
         private void OnBeforeUpdate()
         {
+            this.updates++;
             if (Cursor.visible != this.pointerVisible)
             {
                 Cursor.visible = this.pointerVisible;

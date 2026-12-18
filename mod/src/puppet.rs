@@ -11,7 +11,6 @@
 //! through `backend_mut_of`), while the smooth local rotation and velocity go
 //! through the client tick.
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use mod_api::*;
@@ -28,7 +27,6 @@ const DRIVE: bool = true;
 #[derive(Default)]
 pub struct Puppet {
     active: AtomicBool,
-    origin: Mutex<Option<[f64; 3]>>,
     ticks: AtomicU64,
 }
 
@@ -88,11 +86,20 @@ impl Puppet {
         // The wire already speaks Minecraft's convention (yaw and pitch in
         // degrees, x mirrored), so the pose copies straight in. Pitch stops
         // just shy of vertical, where Minecraft's camera flips.
-        // Only the direction is mirrored. The camera position stays the
-        // player's own eye, which is already at V1 plus the puppet origin:
-        // V1's absolute ULTRAKILL position must not move Minecraft's view.
         event.yaw = pose.rot[0];
         event.pitch = pose.rot[1].clamp(-89.9, 89.9);
+        // The camera is placed on V1 every frame, not on the puppet body:
+        // the body follows at ULTRAKILL's own server tick, and a view tied
+        // to it would show that round trip as lag. The pitch and yaw above
+        // already carry the same pose.
+        let far = (pose.pos[0] - event.position[0]).abs() > 256.0
+            || (pose.pos[1] - event.position[1]).abs() > 256.0
+            || (pose.pos[2] - event.position[2]).abs() > 256.0;
+        if !far {
+            event.position[0] = pose.pos[0];
+            event.position[1] = pose.pos[1];
+            event.position[2] = pose.pos[2];
+        }
     }
 
     /// Draw with V1's field of view while V1 drives. Runs in `compute_fov`.
@@ -118,7 +125,6 @@ impl Puppet {
         };
         let player = host.players().server_players().first().copied();
         let Some(pose) = pose else {
-            self.origin.lock().unwrap().take();
             if self.active.swap(false, Ordering::AcqRel)
                 && let Some(player) = player
                 && let Some(backend) = backend_mut_of(host)
@@ -131,24 +137,23 @@ impl Puppet {
             return;
         };
 
-        // Anchor on the first pose: follow V1 relative to where the player
-        // already is, rather than snapping to V1's absolute sandbox position.
-        let mut origin = self.origin.lock().unwrap();
-        let offset = match *origin {
-            Some(offset) => offset,
-            None => {
-                let here = backend_of(host)
-                    .and_then(|backend| backend.entity_position(player.entity()))
-                    .unwrap_or(pose.feet);
-                let offset = [
-                    here[0] - pose.feet[0],
-                    here[1] - pose.feet[1],
-                    here[2] - pose.feet[2],
-                ];
-                *origin = Some(offset);
-                offset
+        // V1 is the same character as the player: the plugin already maps
+        // its pose into Minecraft coordinates through the pairing, so the
+        // body goes exactly there, as upstream's PlayerFollow does. A local
+        // origin once drifted thousands of blocks after out-of-world
+        // teleports, and the streamed world missed V1.
+        let here = backend_of(host).and_then(|backend| backend.entity_position(player.entity()));
+        let target = pose.feet;
+        if let Some(here) = here {
+            let far = (here[0] - target[0]).abs() > 256.0
+                || (here[1] - target[1]).abs() > 256.0
+                || (here[2] - target[2]).abs() > 256.0;
+            if far {
+                // A pose in the fallback convention (no pairing yet) must
+                // not throw the body across the world.
+                return;
             }
-        };
+        }
 
         let Some(backend) = backend_mut_of(host) else {
             return;
@@ -156,11 +161,6 @@ impl Puppet {
         if !self.active.swap(true, Ordering::AcqRel) {
             backend.entity_set_no_physics(player.entity(), true);
         }
-        let target = [
-            pose.feet[0] + offset[0],
-            pose.feet[1] + offset[1],
-            pose.feet[2] + offset[2],
-        ];
         // Mirror V1's view: in first person the Minecraft camera is the
         // player's rotation, so copying yaw and pitch makes the camera V1's.
         // The wire's yaw and pitch are already in Minecraft's convention.
@@ -171,6 +171,8 @@ impl Puppet {
         } else {
             Some([pose.rot[0], pose.rot[1]])
         };
+        // The exact teleport is the mirror: it is uncapped, so V1's extreme
+        // movement tech is never limited by what Minecraft can follow.
         let moved = backend.entity_teleport_to(player.entity(), target, rotation);
         if moved {
             backend.entity_set_velocity(player.entity(), [0.0, 0.0, 0.0]);

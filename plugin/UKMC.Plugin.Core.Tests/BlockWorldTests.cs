@@ -19,8 +19,25 @@ internal static class BlockWorldTests
         run("border faces cull against a cached neighbour", BorderCullsAgainstNeighbour);
         run("a missing neighbour draws the border face", MissingNeighbourDraws);
         run("anchor maps blocks with a mirrored x", AnchorMapsMirrored);
+        run("anchor map and unmap round-trip", AnchorRoundTrips);
+        run("a block mark reads the section", MarkReadsSections);
+        run("solid at position follows the anchor", SolidAtPositionFollowsTheAnchor);
+        run("surface above scans the block column", SurfaceAboveScansTheColumn);
         run("a teleport resets the anchor once", TeleportResetsAnchor);
         run("player rotation is kept with the position", KeepsPlayerRotation);
+    }
+
+    private static void AnchorRoundTrips()
+    {
+        var anchor = new BlockAnchor();
+        anchor.Set(1, new double[] { 10.0, 64.0, -3.0 }, new[] { -2f, 5f, 7f });
+        float x, y, z;
+        anchor.Map(12, 70, 0, out x, out y, out z);
+        double bx, by, bz;
+        anchor.Unmap(x, y, z, out bx, out by, out bz);
+        Equal(12.0, bx, "x");
+        Equal(70.0, by, "y");
+        Equal(0.0, bz, "z");
     }
 
     private static void KeepsPlayerRotation()
@@ -91,6 +108,46 @@ internal static class BlockWorldTests
     private static int At(int x, int y, int z)
     {
         return (y * 16 + z) * 16 + x;
+    }
+
+    private static void MarkReadsSections()
+    {
+        var world = new BlockWorld();
+        world.Open(World(1));
+        world.Define(new BlockDef { Id = 1, Name = "minecraft:stone", Solid = true, Shape = BlockShape.Cube });
+        Equal(true, world.AddSection(UniformWorld(1, 0, 0, 0, 1)), "section accepted");
+        Equal('#', world.Mark(0, 0, 0), "a full block");
+        Equal('#', world.Mark(15, 15, 15), "the far corner of the section");
+        Equal('?', world.Mark(0, 16, 0), "an unloaded section is unknown");
+    }
+
+    private static void SolidAtPositionFollowsTheAnchor()
+    {
+        var world = new BlockWorld();
+        world.Open(World(1));
+        var anchor = new BlockAnchor();
+        anchor.Set(1, new double[] { 10.0, 6.0, 3.0 }, new[] { -2f, 5f, 7f });
+        world.Define(new BlockDef { Id = 1, Name = "minecraft:stone", Solid = true, Shape = BlockShape.Cube });
+        Equal(true, world.AddSection(UniformWorld(1, 0, 0, 0, 1)), "section accepted");
+        // The anchor's own block maps to V1's position.
+        Equal(true, world.SolidAtPosition(anchor, -2f, 5f, 7f), "the anchor block is solid");
+        // Ten blocks up is an unloaded section, so nothing is there.
+        Equal(false, world.SolidAtPosition(anchor, -2f, 25f, 7f), "unloaded is not solid");
+    }
+
+    private static void SurfaceAboveScansTheColumn()
+    {
+        var world = new BlockWorld();
+        world.Open(World(1));
+        var anchor = new BlockAnchor();
+        anchor.Set(1, new double[] { 10.0, 6.0, 3.0 }, new[] { -2f, 5f, 7f });
+        world.Define(new BlockDef { Id = 1, Name = "minecraft:stone", Solid = true, Shape = BlockShape.Cube });
+        Equal(true, world.AddSection(UniformWorld(1, 0, 0, 0, 1)), "section accepted");
+        float surface;
+        // The section is solid through block y 15; block y 16 is unloaded.
+        Equal(true, world.TrySurfaceAbove(anchor, -2f, 5f, 7f, 32f, out surface), "found");
+        Equal(25f, surface, "two units per block, ten blocks above y 5");
+        Equal(false, world.TrySurfaceAbove(anchor, -2f, 5f, 7f, 2f, out surface), "a one block limit stays inside");
     }
 
     private static void KeepsOnlyCurrentWorld()
