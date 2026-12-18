@@ -19,8 +19,28 @@ internal static class BlockWorldTests
         run("border faces cull against a cached neighbour", BorderCullsAgainstNeighbour);
         run("a missing neighbour draws the border face", MissingNeighbourDraws);
         run("anchor maps blocks with a mirrored x", AnchorMapsMirrored);
+        run("anchor map and unmap round-trip", AnchorRoundTrips);
+        run("a block mark reads the section", MarkReadsSections);
+        run("solid at position follows the anchor", SolidAtPositionFollowsTheAnchor);
+        run("surface above scans the block column", SurfaceAboveScansTheColumn);
         run("a teleport resets the anchor once", TeleportResetsAnchor);
         run("player rotation is kept with the position", KeepsPlayerRotation);
+        run("mark all pending re-queues drained sections", MarkAllPendingRequeues);
+        run("unloading a neighbour re-queues its adjacent section", UnloadRequeuesNeighbour);
+        run("target ultrakill fps paces against horizon render rate", TargetUltrakillFpsPaces);
+    }
+
+    private static void AnchorRoundTrips()
+    {
+        var anchor = new BlockAnchor();
+        anchor.Set(1, new double[] { 10.0, 64.0, -3.0 }, new[] { -2f, 5f, 7f });
+        float x, y, z;
+        anchor.Map(12, 70, 0, out x, out y, out z);
+        double bx, by, bz;
+        anchor.Unmap(x, y, z, out bx, out by, out bz);
+        Equal(12.0, bx, "x");
+        Equal(70.0, by, "y");
+        Equal(0.0, bz, "z");
     }
 
     private static void KeepsPlayerRotation()
@@ -91,6 +111,46 @@ internal static class BlockWorldTests
     private static int At(int x, int y, int z)
     {
         return (y * 16 + z) * 16 + x;
+    }
+
+    private static void MarkReadsSections()
+    {
+        var world = new BlockWorld();
+        world.Open(World(1));
+        world.Define(new BlockDef { Id = 1, Name = "minecraft:stone", Solid = true, Shape = BlockShape.Cube });
+        Equal(true, world.AddSection(UniformWorld(1, 0, 0, 0, 1)), "section accepted");
+        Equal('#', world.Mark(0, 0, 0), "a full block");
+        Equal('#', world.Mark(15, 15, 15), "the far corner of the section");
+        Equal('?', world.Mark(0, 16, 0), "an unloaded section is unknown");
+    }
+
+    private static void SolidAtPositionFollowsTheAnchor()
+    {
+        var world = new BlockWorld();
+        world.Open(World(1));
+        var anchor = new BlockAnchor();
+        anchor.Set(1, new double[] { 10.0, 6.0, 3.0 }, new[] { -2f, 5f, 7f });
+        world.Define(new BlockDef { Id = 1, Name = "minecraft:stone", Solid = true, Shape = BlockShape.Cube });
+        Equal(true, world.AddSection(UniformWorld(1, 0, 0, 0, 1)), "section accepted");
+        // The anchor's own block maps to V1's position.
+        Equal(true, world.SolidAtPosition(anchor, -2f, 5f, 7f), "the anchor block is solid");
+        // Ten blocks up is an unloaded section, so nothing is there.
+        Equal(false, world.SolidAtPosition(anchor, -2f, 25f, 7f), "unloaded is not solid");
+    }
+
+    private static void SurfaceAboveScansTheColumn()
+    {
+        var world = new BlockWorld();
+        world.Open(World(1));
+        var anchor = new BlockAnchor();
+        anchor.Set(1, new double[] { 10.0, 6.0, 3.0 }, new[] { -2f, 5f, 7f });
+        world.Define(new BlockDef { Id = 1, Name = "minecraft:stone", Solid = true, Shape = BlockShape.Cube });
+        Equal(true, world.AddSection(UniformWorld(1, 0, 0, 0, 1)), "section accepted");
+        float surface;
+        // The section is solid through block y 15; block y 16 is unloaded.
+        Equal(true, world.TrySurfaceAbove(anchor, -2f, 5f, 7f, 32f, out surface), "found");
+        Equal(25f, surface, "two units per block, ten blocks above y 5");
+        Equal(false, world.TrySurfaceAbove(anchor, -2f, 5f, 7f, 2f, out surface), "a one block limit stays inside");
     }
 
     private static void KeepsOnlyCurrentWorld()
@@ -262,6 +322,64 @@ internal static class BlockWorldTests
         Equal(202f, z, "z keeps its direction");
         anchor.Clear();
         Equal(false, anchor.IsSet, "cleared");
+    }
+
+    private static void MarkAllPendingRequeues()
+    {
+        var world = new BlockWorld();
+        world.Open(World(1));
+        world.Define(new BlockDef { Id = 1, Name = "minecraft:stone", Solid = true, Shape = BlockShape.Cube });
+        world.AddSection(UniformWorld(1, 0, 0, 0, 1));
+        SectionKey key;
+        SectionMesh mesh;
+        Equal(true, world.TryTakeNearest(out key, out mesh), "drained once");
+        Equal(0, world.PendingCount, "none pending after drain");
+
+        world.MarkAllPending();
+        Equal(1, world.PendingCount, "cached section re-queued after scene load");
+        Equal(true, world.TryTakeNearest(out key, out mesh), "drained again");
+        Equal(new SectionKey(0, 0, 0), key, "same section returned");
+
+        world.MarkMissingPending(new HashSet<SectionKey> { new SectionKey(0, 0, 0) });
+        Equal(0, world.PendingCount, "already live section not re-queued");
+        world.MarkMissingPending(new HashSet<SectionKey>());
+        Equal(1, world.PendingCount, "missing section re-queued");
+    }
+
+    private static void UnloadRequeuesNeighbour()
+    {
+        var world = new BlockWorld();
+        world.Open(World(1));
+        world.Define(new BlockDef { Id = 1, Name = "minecraft:stone", Solid = true, Shape = BlockShape.Cube });
+        world.AddSection(UniformWorld(1, 0, 0, 0, 1));
+        world.AddSection(UniformWorld(1, 1, 0, 0, 1));
+        SectionKey key;
+        SectionMesh mesh;
+        while (world.TryTakeNearest(out key, out mesh))
+        {
+        }
+
+        Equal(0, world.PendingCount, "both drained");
+        world.Unload(new SectionUnload
+        {
+            WorldId = 1,
+            Sections = new List<int[]> { new[] { 1, 0, 0 } },
+        });
+        Equal(true, world.IsPending(new SectionKey(0, 0, 0)), "adjacent section re-queued on unload");
+    }
+
+    private static void TargetUltrakillFpsPaces()
+    {
+        Equal(60, BlockWorld.TargetUltrakillFps(0), "unknown defaults to 60");
+        Equal(20, BlockWorld.TargetUltrakillFps(12), "very low floors at 20");
+        Equal(45, BlockWorld.TargetUltrakillFps(45), "below 60 matches horizon");
+        Equal(60, BlockWorld.TargetUltrakillFps(60), "60 stays at 60");
+        Equal(90, BlockWorld.TargetUltrakillFps(90), "90 rounds 75% to 90");
+        Equal(75, BlockWorld.TargetUltrakillFps(120), "120 uses 75 exception");
+        Equal(90, BlockWorld.TargetUltrakillFps(144), "144 uses 90 exception");
+        Equal(90, BlockWorld.TargetUltrakillFps(148), "148 matches 144 band");
+        Equal(135, BlockWorld.TargetUltrakillFps(180), "180 scales to 135");
+        Equal(180, BlockWorld.TargetUltrakillFps(240), "240 scales to 180");
     }
 
     private static void Equal<T>(T expected, T actual, string what)

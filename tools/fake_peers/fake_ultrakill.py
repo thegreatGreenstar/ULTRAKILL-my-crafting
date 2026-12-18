@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import runtime
 import wire
+import physics
 from runtime import Mailbox, PeerError
 from wire import MessageError, RecordStream
 
@@ -64,6 +65,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--mapping-size-override", type=int, default=None)
     parser.add_argument("--fault", choices=sorted(ALL_FAULTS), default=None)
     parser.add_argument("--expect-error", default=None)
+    parser.add_argument("--physics", choices=("none", "drop"), default="none")
     parser.add_argument("--discovery-timeout", type=float, default=10.0)
     parser.add_argument("--pace", choices=("on", "off"), default="on")
     return parser.parse_args(argv)
@@ -91,6 +93,7 @@ class FakeUltrakill:
             "origin": args.origin,
             "premultiplied": args.premultiplied,
             "messages": {},
+            "physics": {},
         }
         self.rendezvous: dict[str, Any] | None = None
         self.sock: socket.socket | None = None
@@ -297,6 +300,8 @@ class FakeUltrakill:
             if time.monotonic() > deadline:
                 raise PeerError("world", "mod never opened a world")
             self.drain(0.1)
+        if a.physics == "drop":
+            self.run_drop_physics()
         state_seq = 0
         hud_seq = 0
         for _ in range(a.frames):
@@ -324,6 +329,70 @@ class FakeUltrakill:
             if self.link_closed:
                 return
             record = stream.read(0.001)
+
+    def run_drop_physics(self) -> None:
+        """Drop a foot onto the received block faces, naive and swept."""
+        deadline = time.monotonic() + HANDSHAKE_TIMEOUT
+        while not self.sections:
+            if time.monotonic() > deadline:
+                raise PeerError("physics", "no section arrived to drop onto")
+            self.drain(0.1)
+        faces = physics.top_faces(self.solid_cells())
+        if not faces:
+            raise PeerError("physics", "the received world has no top faces")
+        top = max(face.y for face in faces)
+        results: dict[str, Any] = {}
+        for name, start, velocity in (
+            ("walk", top + 2.0, 0.0),
+            ("slam", top + 5.0, -100.0),
+        ):
+            naive = physics.drop(start, velocity, faces, 1.0, 1.0, swept=False)
+            swept = physics.drop(start, velocity, faces, 1.0, 1.0, swept=True)
+            results[name] = {
+                "naive_landed": naive.landed,
+                "naive_tunneled": naive.tunneled,
+                "swept_landed": swept.landed,
+                "swept_tunneled": swept.tunneled,
+                "swept_rest_y": swept.rest_y,
+            }
+        walls = physics.x_walls(self.solid_cells())
+        naive_slide = physics.slide(28.5, 100.0, walls, 3.0, 1.0, 0.5, swept=False)
+        swept_slide = physics.slide(28.5, 100.0, walls, 3.0, 1.0, 0.5, swept=True)
+        results["wall"] = {
+            "naive_tunneled": naive_slide.tunneled,
+            "swept_stopped": swept_slide.stopped,
+            "swept_rest_x": swept_slide.rest_x,
+        }
+        self.summary["physics"] = results
+        log(f"physics drop: {json.dumps(results, sort_keys=True)}")
+
+    def solid_cells(self) -> set[tuple[int, int, int]]:
+        """Every received non-air cell as a block coordinate."""
+        cells: set[tuple[int, int, int]] = set()
+        for (sx, sy, sz), info in self.sections.items():
+            for index in range(4096):
+                block_id = self.cell_block(info, index)
+                if block_id == 0:
+                    continue
+                if self.block_ids.get(block_id, {}).get("shape") == "empty":
+                    continue
+                cells.add(
+                    (
+                        sx * 16 + (index & 15),
+                        sy * 16 + (index >> 8),
+                        sz * 16 + ((index >> 4) & 15),
+                    )
+                )
+        return cells
+
+    @staticmethod
+    def cell_block(info: wire.SectionInfo, index: int) -> int:
+        """The block id at one cell index of a parsed section."""
+        if info.kind == 0:
+            return 0
+        if info.kind == 1:
+            return info.block_id or 0
+        return info.palette[info.cells[index]]
 
     def handle_record(self, record: wire.Record) -> None:
         if record.kind == wire.KIND_FRAME:
@@ -383,6 +452,8 @@ class FakeUltrakill:
             wire.validate_pointer(message)
         elif kind == "focus":
             wire.validate_focus(message)
+        elif kind == "pause":
+            wire.validate_pause(message)
         elif kind == "input":
             wire.validate_input(message)
             self.summary["inputs"] += 1

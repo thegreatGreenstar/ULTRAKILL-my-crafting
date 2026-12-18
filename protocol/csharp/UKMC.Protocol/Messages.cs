@@ -958,6 +958,41 @@ namespace UKMC.Protocol
         }
     }
 
+    /// <summary>Either side: that side's pause state, so pausing one game pauses the other and unpausing either resumes both.</summary>
+    public sealed class Pause : Message
+    {
+        public bool Paused { get; set; }
+
+        public override string TypeName
+        {
+            get { return "pause"; }
+        }
+
+        public override MessageSide? Sender
+        {
+            get { return null; }
+        }
+
+        public static Pause FromJson(JsonObject obj)
+        {
+            var message = new Pause();
+            message.Paused = JsonRead.BoolField(obj, "pause.paused", "paused");
+            return message;
+        }
+
+        public override JsonObject ToJson()
+        {
+            var obj = new JsonObject();
+            obj.Add("t", new JsonString(TypeName));
+            obj.Add("paused", new JsonBool(Paused));
+            return obj;
+        }
+
+        public override void Validate()
+        {
+        }
+    }
+
     /// <summary>Plugin to mod V1 camera and pose.</summary>
     public sealed class State : Message
     {
@@ -1431,6 +1466,9 @@ namespace UKMC.Protocol
         /// <summary>Normalized sky light at the player.</summary>
         public float SkyLight { get; set; }
 
+        /// <summary>Optional measured Horizon render rate in frames per second.</summary>
+        public ushort? RenderFps { get; set; }
+
         public override string TypeName
         {
             get { return "player"; }
@@ -1448,6 +1486,10 @@ namespace UKMC.Protocol
             message.Pos = JsonRead.F64Array(obj, "player.pos", "pos", 3);
             message.Rot = JsonRead.F32Array(obj, "player.rot", "rot", 2);
             message.SkyLight = JsonRead.F32Field(obj, "player.sky_light", "sky_light");
+            if (obj.ContainsKey("render_fps"))
+            {
+                message.RenderFps = JsonRead.U16Field(obj, "player.render_fps", "render_fps");
+            }
             return message;
         }
 
@@ -1459,6 +1501,10 @@ namespace UKMC.Protocol
             obj.Add("pos", State.DoubleArray(Pos));
             obj.Add("rot", State.FloatArray(Rot));
             obj.Add("sky_light", JsonNumber.From(SkyLight));
+            if (RenderFps.HasValue)
+            {
+                obj.Add("render_fps", JsonNumber.From((long)RenderFps.Value));
+            }
             return obj;
         }
 
@@ -1469,6 +1515,11 @@ namespace UKMC.Protocol
             Check.F32("player.rot[0]", Rot[0], -180f, 180f);
             Check.F32("player.rot[1]", Rot[1], -90f, 90f);
             Check.F32("player.sky_light", SkyLight, 0f, 1f);
+            if (RenderFps.HasValue && (RenderFps.Value < 1 || RenderFps.Value > 1000))
+            {
+                throw ProtocolException.BadMessage(
+                    "player.render_fps: " + RenderFps.Value + " outside 1..=1000");
+            }
         }
     }
 

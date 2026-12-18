@@ -26,8 +26,15 @@ namespace UKMC.Plugin.BepInEx
     {
         private const float UnitsPerBlock = 2f;
 
+        private readonly UnityBlockWorld blockWorld;
+
         /// <summary>The last yaw with a usable horizontal direction.</summary>
         private float lastYaw;
+
+        public UnityGameSnapshot(UnityBlockWorld blockWorld)
+        {
+            this.blockWorld = blockWorld;
+        }
 
         private static readonly FieldInfo StyleMeter = typeof(StyleHUD).GetField(
             "currentMeter", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -64,6 +71,15 @@ namespace UKMC.Plugin.BepInEx
                 return null;
             }
 
+            // Never publish unanchored fallback coordinates: before the block
+            // world has paired V1 with the player's current Minecraft position,
+            // raw Unity/2 coordinates would teleport the puppet across the world
+            // on F7 (for example into a cave at y = -0.5).
+            if (this.blockWorld == null || !this.blockWorld.Anchored)
+            {
+                return null;
+            }
+
             Transform view = camera.cam.transform;
             // Unity is left-handed and Minecraft right-handed: the wire uses
             // Minecraft's convention, so x is mirrored, as upstream's Coords
@@ -83,14 +99,13 @@ namespace UKMC.Plugin.BepInEx
             this.lastYaw = yaw;
             float pitch = Mathf.Asin(Mathf.Clamp(-forward.y, -1f, 1f)) * Mathf.Rad2Deg;
             float roll = Mathf.Atan2(-right.y, up.y) * Mathf.Rad2Deg;
-            Vector3 eye = view.position / UnitsPerBlock;
-            eye.x = -eye.x;
-            Vector3 feet = new Vector3(
-                -player.transform.position.x,
+            Vector3 eye = this.MapOrConvert(view.position);
+            Vector3 feet = this.MapOrConvert(new Vector3(
+                player.transform.position.x,
                 player.playerCollider != null
                     ? player.playerCollider.bounds.min.y
                     : player.transform.position.y,
-                player.transform.position.z) / UnitsPerBlock;
+                player.transform.position.z));
             Vector3 velocity = player.rb.velocity / UnitsPerBlock;
             velocity.x = -velocity.x;
             bool grounded = player.gc != null && player.gc.onGround;
@@ -107,6 +122,24 @@ namespace UKMC.Plugin.BepInEx
                 Velocity = new double[] { velocity.x, velocity.y, velocity.z },
                 OnGround = grounded,
             };
+        }
+
+        /// <summary>
+        /// A ULTRAKILL position in Minecraft coordinates through the pairing.
+        /// Without one (before the anchor exists) the raw halves convention
+        /// is used, which the mod refuses to follow while it is far away.
+        /// </summary>
+        private Vector3 MapOrConvert(Vector3 position)
+        {
+            Vector3? mapped = this.blockWorld != null ? this.blockWorld.MapToMinecraft(position) : null;
+            if (mapped.HasValue)
+            {
+                return mapped.Value;
+            }
+
+            Vector3 fallback = position / UnitsPerBlock;
+            fallback.x = -fallback.x;
+            return fallback;
         }
 
         public Hud ReadHud(ulong seq)

@@ -98,6 +98,18 @@ namespace UKMC.Plugin.Core
             this.v1 = null;
         }
 
+        /// <summary>The paired Minecraft feet, null before a pairing.</summary>
+        public double[] PlayerFeet
+        {
+            get { return this.player; }
+        }
+
+        /// <summary>The paired V1 feet, null before a pairing.</summary>
+        public float[] V1Feet
+        {
+            get { return this.v1; }
+        }
+
         public void Map(int bx, int by, int bz, out float x, out float y, out float z)
         {
             if (!this.IsSet)
@@ -108,6 +120,22 @@ namespace UKMC.Plugin.Core
             x = this.v1[0] - (float)(bx - this.player[0]) * UnitsPerBlock;
             y = this.v1[1] + (float)(by - this.player[1]) * UnitsPerBlock;
             z = this.v1[2] + (float)(bz - this.player[2]) * UnitsPerBlock;
+        }
+
+        /// <summary>
+        /// The Minecraft block coordinate a Unity position maps back to, the
+        /// inverse of <see cref="Map"/>.
+        /// </summary>
+        public void Unmap(float x, float y, float z, out double bx, out double by, out double bz)
+        {
+            if (!this.IsSet)
+            {
+                throw new InvalidOperationException("block anchor is not set");
+            }
+
+            bx = this.player[0] + (this.v1[0] - x) / UnitsPerBlock;
+            by = this.player[1] + (y - this.v1[1]) / UnitsPerBlock;
+            bz = this.player[2] + (z - this.v1[2]) / UnitsPerBlock;
         }
     }
 
@@ -126,7 +154,63 @@ namespace UKMC.Plugin.Core
         private uint worldId;
         private double[] player;
         private float[] playerRot;
+        private int horizonRenderFps;
         private bool anchorReset;
+        private long nonAirCells;
+
+        /// <summary>
+        /// Horizon's last reported render rate in frames per second, or 0
+        /// before the mod has reported one.
+        /// </summary>
+        public int HorizonRenderFps
+        {
+            get
+            {
+                lock (this.gate)
+                {
+                    return this.horizonRenderFps;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Compute the target ULTRAKILL frame cap from Horizon's measured
+        /// render rate. Below 60 fps ULTRAKILL matches Horizon so the two
+        /// games stay in lockstep under heavy load or a low cap. At 60 fps
+        /// and above ULTRAKILL runs at 60 minimum, or 75% of Horizon rounded
+        /// to the nearest 45, with dedicated smooth ratios for 120 fps (75)
+        /// and 144 fps (90).
+        /// </summary>
+        public static int TargetUltrakillFps(int horizonFps)
+        {
+            if (horizonFps <= 0)
+            {
+                return 60;
+            }
+
+            if (horizonFps < 60)
+            {
+                return horizonFps < 20 ? 20 : horizonFps;
+            }
+
+            if (horizonFps >= 115 && horizonFps <= 125)
+            {
+                return 75;
+            }
+
+            if (horizonFps >= 138 && horizonFps <= 150)
+            {
+                return 90;
+            }
+
+            int stepped = (int)Math.Round((horizonFps * 0.75) / 45.0) * 45;
+            if (stepped < 60)
+            {
+                return 60;
+            }
+
+            return stepped > 240 ? 240 : stepped;
+        }
 
         /// <summary>A teleport-sized jump in the player position.</summary>
         public const double JumpDistance = 4.0;
@@ -166,6 +250,30 @@ namespace UKMC.Plugin.Core
             }
         }
 
+        /// <summary>Block ids defined for this world, a diagnostic.</summary>
+        public int PaletteCount
+        {
+            get
+            {
+                lock (this.gate)
+                {
+                    return this.palette.Count;
+                }
+            }
+        }
+
+        /// <summary>Non-air cells received so far, a diagnostic.</summary>
+        public long NonAirCells
+        {
+            get
+            {
+                lock (this.gate)
+                {
+                    return this.nonAirCells;
+                }
+            }
+        }
+
         /// <summary>A world opened or replaced: drop everything from the old one.</summary>
         public void Open(World world)
         {
@@ -176,6 +284,7 @@ namespace UKMC.Plugin.Core
                 this.sections.Clear();
                 this.pending.Clear();
                 this.removed.Clear();
+                this.nonAirCells = 0;
                 // world.at is the camera (eye) position, while the anchor
                 // pairs V1's feet with the player's feet. Wait for `player`.
                 this.player = null;
@@ -246,8 +355,21 @@ namespace UKMC.Plugin.Core
                 }
 
                 var key = new SectionKey(section.Sx, section.Sy, section.Sz);
+                for (int index = 0; index < SectionMesher.Cells; index++)
+                {
+                    if (SectionMesher.BlockAt(section.Data, index) != 0)
+                    {
+                        this.nonAirCells++;
+                    }
+                }
+
+                bool existed = this.sections.ContainsKey(key);
                 this.sections[key] = section;
                 this.pending.Add(key);
+                if (existed)
+                {
+                    this.MarkLoadedNeighboursPendingLocked(key);
+                }
                 return true;
             }
         }
@@ -278,6 +400,7 @@ namespace UKMC.Plugin.Core
                     {
                         this.pending.Remove(key);
                         this.removed.Add(key);
+                        this.MarkLoadedNeighboursPendingLocked(key);
                     }
                 }
             }
@@ -307,6 +430,10 @@ namespace UKMC.Plugin.Core
 
                 this.player = player.Pos;
                 this.playerRot = player.Rot;
+                if (player.RenderFps.HasValue && player.RenderFps.Value > 0)
+                {
+                    this.horizonRenderFps = player.RenderFps.Value;
+                }
             }
         }
 
@@ -392,6 +519,90 @@ namespace UKMC.Plugin.Core
             }
         }
 
+        /// <summary>
+        /// Re-queue every cached section for meshing. Called after a Unity
+        /// scene load destroys the section GameObjects while the link's block
+        /// cache stays alive.
+        /// </summary>
+        public void MarkAllPending()
+        {
+            lock (this.gate)
+            {
+                foreach (SectionKey key in this.sections.Keys)
+                {
+                    this.pending.Add(key);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Re-queue any cached section that is not present in the caller's
+        /// live set.
+        /// </summary>
+        public void MarkMissingPending(ICollection<SectionKey> live)
+        {
+            lock (this.gate)
+            {
+                foreach (SectionKey key in this.sections.Keys)
+                {
+                    if (live == null || !live.Contains(key))
+                    {
+                        this.pending.Add(key);
+                    }
+                }
+            }
+        }
+
+        private void MarkLoadedNeighboursPendingLocked(SectionKey key)
+        {
+            SectionKey[] neighbours =
+            {
+                new SectionKey(key.X + 1, key.Y, key.Z),
+                new SectionKey(key.X - 1, key.Y, key.Z),
+                new SectionKey(key.X, key.Y + 1, key.Z),
+                new SectionKey(key.X, key.Y - 1, key.Z),
+                new SectionKey(key.X, key.Y, key.Z + 1),
+                new SectionKey(key.X, key.Y, key.Z - 1),
+            };
+            foreach (SectionKey neighbour in neighbours)
+            {
+                if (this.sections.ContainsKey(neighbour))
+                {
+                    this.pending.Add(neighbour);
+                }
+            }
+        }
+
+        /// <summary>Whether one section is waiting to be meshed.</summary>
+        public bool IsPending(SectionKey key)
+        {
+            lock (this.gate)
+            {
+                return this.pending.Contains(key);
+            }
+        }
+
+        /// <summary>Whether one section's block data is cached.</summary>
+        public bool HasSection(SectionKey key)
+        {
+            lock (this.gate)
+            {
+                return this.sections.ContainsKey(key);
+            }
+        }
+
+        /// <summary>How many sections are waiting to be meshed.</summary>
+        public int PendingCount
+        {
+            get
+            {
+                lock (this.gate)
+                {
+                    return this.pending.Count;
+                }
+            }
+        }
+
         private double Distance(SectionKey key)
         {
             double cx = key.X * SectionMesher.Side + SectionMesher.Side / 2.0;
@@ -414,15 +625,139 @@ namespace UKMC.Plugin.Core
         /// </summary>
         private bool SolidAt(int x, int y, int z)
         {
+            BlockMaterial material = this.MaterialAt(x, y, z);
+            return material != null && material.Full;
+        }
+
+        /// <summary>
+        /// The Unity y of the first open block above a position, scanning at
+        /// most limit units up through the block column. False when no
+        /// opening is found, without an anchor, or before the world loads.
+        /// </summary>
+        public bool TrySurfaceAbove(BlockAnchor anchor, float x, float y, float z, float limit, out float surface)
+        {
+            lock (this.gate)
+            {
+                surface = 0f;
+                if (!anchor.IsSet)
+                {
+                    return false;
+                }
+
+                double bx, by, bz;
+                anchor.Unmap(x, y, z, out bx, out by, out bz);
+                int blockX = (int)Math.Floor(bx);
+                int blockY = (int)Math.Floor(by);
+                int blockZ = (int)Math.Floor(bz);
+                int steps = Math.Max(1, (int)Math.Ceiling(limit / BlockAnchor.UnitsPerBlock));
+                for (int step = 1; step <= steps; step++)
+                {
+                    BlockMaterial material = this.MaterialAt(blockX, blockY + step, blockZ);
+                    if (material == null || !material.Solid)
+                    {
+                        float mappedX;
+                        float mappedY;
+                        float mappedZ;
+                        anchor.Map(blockX, blockY + step, blockZ, out mappedX, out mappedY, out mappedZ);
+                        surface = mappedY;
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+        }
+
+        private BlockMaterial MaterialAt(int x, int y, int z)
+        {
             Section section;
             var key = new SectionKey(x >> 4, y >> 4, z >> 4);
             if (!this.sections.TryGetValue(key, out section))
             {
-                return false;
+                return null;
             }
 
             int index = ((y & 15) * 16 + (z & 15)) * 16 + (x & 15);
-            return this.palette.Get(SectionMesher.BlockAt(section.Data, index)).Full;
+            return this.palette.Get(SectionMesher.BlockAt(section.Data, index));
+        }
+
+        /// <summary>
+        /// One block's picture mark for diagnostics: # full, + solid, . open,
+        /// ? a section that is not loaded.
+        /// </summary>
+        public char Mark(int x, int y, int z)
+        {
+            lock (this.gate)
+            {
+                BlockMaterial material = this.MaterialAt(x, y, z);
+                if (material == null)
+                {
+                    return '?';
+                }
+
+                return material.Full ? '#' : material.Solid ? '+' : '.';
+            }
+        }
+
+        /// <summary>
+        /// Whether the world block at a Unity position is solid (full or a
+        /// partial shape), for diagnostics and the lift. False without an
+        /// anchor.
+        /// </summary>
+        public bool SolidAtPosition(BlockAnchor anchor, float x, float y, float z)
+        {
+            lock (this.gate)
+            {
+                if (!anchor.IsSet)
+                {
+                    return false;
+                }
+
+                double bx, by, bz;
+                anchor.Unmap(x, y, z, out bx, out by, out bz);
+                BlockMaterial material = this.MaterialAt(
+                    (int)Math.Floor(bx), (int)Math.Floor(by), (int)Math.Floor(bz));
+                return material != null && material.Solid;
+            }
+        }
+
+        /// <summary>
+        /// A text picture of the blocks around one position, a header line per
+        /// y and one row per z from the highest y down: # a full block, + a
+        /// partial shape, . air, ? a section that is not loaded.
+        /// </summary>
+        public string Dump(int cx, int cy, int cz, int radius)
+        {
+            var text = new System.Text.StringBuilder();
+            lock (this.gate)
+            {
+                for (int y = cy + radius; y >= cy - radius; y--)
+                {
+                    text.Append("y ").Append(y).Append('\n');
+                    for (int z = cz - radius; z <= cz + radius; z++)
+                    {
+                        for (int x = cx - radius; x <= cx + radius; x++)
+                        {
+                            Section section;
+                            if (!this.sections.TryGetValue(
+                                    new SectionKey(x >> 4, y >> 4, z >> 4), out section))
+                            {
+                                text.Append('?');
+                                continue;
+                            }
+
+                            int index = ((y & 15) * 16 + (z & 15)) * 16 + (x & 15);
+                            BlockMaterial material =
+                                this.palette.Get(SectionMesher.BlockAt(section.Data, index));
+                            text.Append(material.Full ? '#' : material.Solid ? '+' : '.');
+                        }
+
+                        text.Append('\n');
+                    }
+                }
+            }
+
+            return text.ToString();
         }
     }
 }

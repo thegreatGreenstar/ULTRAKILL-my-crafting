@@ -291,6 +291,34 @@ def full_message_set(work_dir: str) -> ScenarioResult:
     return _finalize(result, problems)
 
 
+@scenario("collision_drop")
+def collision_drop(work_dir: str) -> ScenarioResult:
+    """A slam-speed drop tunnels through a thin floor unless the move is swept."""
+    result = run_pair(
+        "collision_drop",
+        ["--script", "collision", "--frames", "1"],
+        [["--frames", "1", "--physics", "drop"]],
+        work_dir,
+    )
+    problems: list[str] = []
+    _check_common(result, problems)
+    mod = _summary(result.mod)
+    plugin = _summary(result.plugins[0]) if result.plugins else {}
+    physics = plugin.get("physics", {})
+    walk = physics.get("walk", {})
+    slam = physics.get("slam", {})
+    _check(mod.get("sections_sent") == 2, f"mod sent {mod.get('sections_sent')} sections", problems)
+    _check(plugin.get("sections_loaded") == 2, f"plugin loaded {plugin.get('sections_loaded')} sections", problems)
+    _check(walk.get("naive_tunneled") is False, f"the walk drop tunneled: {walk}", problems)
+    _check(walk.get("swept_landed") is True, f"the swept walk did not land: {walk}", problems)
+    _check(slam.get("naive_tunneled") is True, f"the slam clipping was not reproduced: {slam}", problems)
+    wall = physics.get("wall", {})
+    _check(wall.get("naive_tunneled") is True, f"the wall clipping was not reproduced: {wall}", problems)
+    _check(wall.get("swept_stopped") is True, f"the swept slide did not stop: {wall}", problems)
+    _check(slam.get("swept_landed") is True, f"the swept slam did not land: {slam}", problems)
+    return _finalize(result, problems)
+
+
 @scenario("plane_matrix")
 def plane_matrix(work_dir: str) -> ScenarioResult:
     """All three plane purposes, R8 padding, bottom-left origin and premultiplied color."""
@@ -540,6 +568,74 @@ def fixture_agreement(work_dir: str) -> ScenarioResult:
     if problems:
         return result.fail("; ".join(problems) + f"\n{json.dumps(summary, sort_keys=True)}")
     return result.pass_(json.dumps(summary, sort_keys=True))
+
+
+@scenario("collision_and_pacing_guards")
+def collision_and_pacing_guards(work_dir: str) -> ScenarioResult:
+    """Guard protocol limits discovered during live movement and collision testing."""
+    import wire
+
+    _ = work_dir
+    result = ScenarioResult("collision_and_pacing_guards")
+    problems: list[str] = []
+
+    valid_player = wire.player_message(1, [0.0, 64.0, 0.0], [0.0, 0.0], 1.0)
+    valid_player["render_fps"] = 144
+    try:
+        wire.validate_message_shape(valid_player)
+    except wire.MessageError as exc:
+        problems.append(f"valid player.render_fps rejected: {exc}")
+
+    for bad_fps in (0, 1001):
+        bad_player = wire.player_message(1, [0.0, 64.0, 0.0], [0.0, 0.0], 1.0)
+        bad_player["render_fps"] = bad_fps
+        try:
+            wire.validate_message_shape(bad_player)
+            problems.append(f"invalid player.render_fps={bad_fps} was accepted")
+        except wire.MessageError as exc:
+            _check(exc.code == "bad_message", f"render_fps={bad_fps} gave {exc.code}", problems)
+
+    unload_256 = wire.section_unload_message(1, [[i, 0, 0] for i in range(256)])
+    try:
+        wire.validate_message_shape(unload_256)
+    except wire.MessageError as exc:
+        problems.append(f"256-entry section_unload rejected: {exc}")
+
+    unload_257 = wire.section_unload_message(1, [[i, 0, 0] for i in range(257)])
+    try:
+        wire.validate_message_shape(unload_257)
+        problems.append("257-entry section_unload was accepted")
+    except wire.MessageError as exc:
+        _check(exc.code == "message_too_large", f"257-entry unload gave {exc.code}", problems)
+
+    tall_box = {
+        "t": "block_def",
+        "id": 7,
+        "name": "minecraft:oak_fence",
+        "solid": True,
+        "shape": "fence",
+        "boxes": [[0.375, 0.0, 0.375, 0.625, 1.5, 0.625]],
+    }
+    try:
+        wire.validate_message_shape(tall_box)
+        problems.append("out-of-range block_def.boxes (>1.0) was accepted")
+    except wire.MessageError as exc:
+        _check(exc.code == "bad_message", f"tall box gave {exc.code}", problems)
+
+    proton_ready = {
+        "t": "ready",
+        "session": "0" * 32,
+        "transport": "shm",
+        "mapping": {"dev": "0", "ino": "12345", "size": 4096},
+    }
+    try:
+        wire.validate_message_shape(proton_ready)
+    except wire.MessageError as exc:
+        problems.append(f"Proton dev=0 ready mapping rejected: {exc}")
+
+    if problems:
+        return result.fail("; ".join(problems))
+    return result.pass_()
 
 
 def run_scenario(name: str, work_dir: str | None = None) -> ScenarioResult:

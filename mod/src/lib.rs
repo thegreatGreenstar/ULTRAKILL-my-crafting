@@ -6,6 +6,7 @@
 //! `docs/protocol.md`. This crate owns the link, the V1 picture and HUD, input
 //! capture and the V1/Steve switch. The ULTRAKILL side lives under `plugin/`.
 
+mod dev;
 mod frame;
 mod hud;
 mod input;
@@ -15,26 +16,34 @@ mod puppet;
 mod settings;
 mod world;
 
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use hud::Overlay;
 use input::Input;
 use link::{Link, LinkConfig, LinkStatus, TARGET};
 use mod_api::{
     BlockChangedEvent, CameraPoseEvent, ClientHost, ClientSetupEvent, ClientStoppingEvent,
-    ClientTickPostEvent, ComputeFovEvent, Flow, GuiRenderPostEvent, Hooks, InputKeyEvent,
-    KeyAction, KeyMappingPreEvent, KeyRegistration, LevelHost, MouseButtonPreEvent,
+    ClientTickPostEvent, ComputeFovEvent, Flow, GuiRenderPostEvent, Hooks, HumanoidPart,
+    InputKeyEvent, KeyAction, KeyMappingPreEvent, KeyRegistration, LevelHost, MouseButtonPreEvent,
     MouseScrollingEvent, MovementInputEvent, PlayerTurnEvent, Registrar, RegistrationContext,
-    RenderHandEvent, ScreenKeyPressedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
-    ServerHost, ServerTickEvent, Text,
+    RenderFramePreEvent, RenderHandEvent, RenderPlayerPreEvent, ScreenKeyPressedPreEvent,
+    ScreenMouseScrolledPreEvent, ScreenRenderPostEvent, ServerHost, ServerTickEvent, Text,
 };
 use picture::Picture;
 use puppet::Puppet;
 use settings::{Settings, mode};
-use ukmc_protocol::message::{Focus, Message, SwitchReason, World, WorldClose, WorldMode};
+use ukmc_protocol::message::{Focus, Message, Pause, SwitchReason, World, WorldClose, WorldMode};
 
 /// The mod id: the owner of the key mappings, textures and mod screen.
 pub const MOD_ID: &str = "ukmc_horizon";
+
+/// The local pause state last sent, and whether one was sent yet.
+static PAUSE: AtomicBool = AtomicBool::new(false);
+static PAUSE_KNOWN: AtomicBool = AtomicBool::new(false);
+/// Horizon's measured render rate (frames per second), 0 before the first window.
+static RENDER_FPS: AtomicU16 = AtomicU16::new(0);
 
 #[derive(Default)]
 struct Mod {
@@ -48,6 +57,29 @@ struct Mod {
     last_status: Mutex<Option<LinkStatus>>,
     last_mode: Mutex<Option<bool>>,
     world: Mutex<WorldSync>,
+    fps_meter: Mutex<FpsMeter>,
+}
+
+struct FpsMeter {
+    window_start: Instant,
+    frames: u32,
+}
+
+impl Default for FpsMeter {
+    fn default() -> Self {
+        Self {
+            window_start: Instant::now(),
+            frames: 0,
+        }
+    }
+}
+
+/// Horizon's last measured render rate, or `None` before the first 500 ms window.
+pub(crate) fn measured_render_fps() -> Option<u16> {
+    match RENDER_FPS.load(Ordering::Relaxed) {
+        0 => None,
+        fps => Some(fps),
+    }
 }
 
 #[derive(Default)]
@@ -108,23 +140,54 @@ impl Hooks for Mod {
         self.settings.tick(host);
         self.sync_world(host);
         self.streamer.client_tick(host, &self.link);
+        dev::client_tick(&self.link, &self.settings);
         self.sync_mode();
         self.link.outbox().set_focus(Focus {
             focused: host.window_focused(),
             playing: input::play_surface(host.playing(), host.mod_screen() == Some(MOD_ID)),
         });
+        // The pause state goes one way for now: ULTRAKILL can be paused from
+        // here, but the API cannot force Minecraft to pause (no key or screen
+        // injection), so the plugin's own pause is only recorded over there.
+        let paused = host.is_paused();
+        let known = PAUSE_KNOWN.swap(true, Ordering::AcqRel);
+        let previous = PAUSE.swap(paused, Ordering::AcqRel);
+        if !known || previous != paused {
+            self.link.outbox().send(Message::Pause(Pause { paused }));
+        }
         self.report_status(host);
         self.fallback_after_switch(host);
         self.input.tick(host, &self.link, &self.settings);
         self.puppet.client_tick(host, &self.link, &self.settings);
-        let shared = self.link.shared();
-        let frame = shared.take_frame();
         self.picture.tick(
             host,
             &self.settings,
-            frame,
+            None,
             !self.input.pending_inventory() && !self.settings.settings_requested(),
         );
+    }
+
+    /// Measure Horizon's render rate and upload the newest V1 viewmodel frame
+    /// every render frame instead of waiting for the 20 Hz client tick.
+    fn render_frame_pre(&self, host: &mut dyn ClientHost, _: &mut RenderFramePreEvent) {
+        if let Ok(mut meter) = self.fps_meter.try_lock() {
+            meter.frames += 1;
+            let elapsed = meter.window_start.elapsed();
+            if elapsed >= Duration::from_millis(500) {
+                let fps = (f64::from(meter.frames) / elapsed.as_secs_f64())
+                    .round()
+                    .clamp(1.0, 1000.0) as u16;
+                RENDER_FPS.store(fps, Ordering::Relaxed);
+                meter.window_start = Instant::now();
+                meter.frames = 0;
+            }
+        }
+        if !self.settings.v1() {
+            return;
+        }
+        if let Some(frame) = self.link.shared().take_frame() {
+            self.picture.upload_frame(host, frame);
+        }
     }
 
     fn server_tick(&self, host: &mut dyn ServerHost, _: &mut ServerTickEvent) {
@@ -189,7 +252,7 @@ impl Hooks for Mod {
     }
 
     fn movement_input(&self, _host: &dyn ClientHost, event: &mut MovementInputEvent) {
-        self.input.movement_input(event, &self.settings);
+        self.input.movement_input(event, &self.link, &self.settings);
     }
 
     /// V1 mode draws V1's own weapon and arms, so Steve's first-person hand and
@@ -200,6 +263,32 @@ impl Hooks for Mod {
         } else {
             Flow::Continue
         }
+    }
+
+    /// While V1 drives, the player is V1, so Steve's model is not drawn.
+    fn render_player_pre(
+        &self,
+        _host: &dyn ClientHost,
+        event: &mut RenderPlayerPreEvent<'_>,
+    ) -> Flow {
+        if !event.who.local || !Puppet::driving(&self.link, &self.settings) {
+            return Flow::Continue;
+        }
+
+        for part in [
+            HumanoidPart::Head,
+            HumanoidPart::Hat,
+            HumanoidPart::Body,
+            HumanoidPart::Jacket,
+            HumanoidPart::RightArm,
+            HumanoidPart::LeftArm,
+            HumanoidPart::RightLeg,
+            HumanoidPart::LeftLeg,
+        ] {
+            event.hidden.hide(part);
+        }
+
+        Flow::Continue
     }
 
     fn screen_key_pressed_pre(
@@ -281,6 +370,7 @@ impl Mod {
             None => *last = Some(v1),
             Some(previous) if previous != v1 => {
                 *last = Some(v1);
+                self.link.shared().clear_state();
                 self.link.shared().set_requested_mode(if v1 {
                     WorldMode::V1
                 } else {

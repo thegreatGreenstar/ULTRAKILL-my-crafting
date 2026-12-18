@@ -34,8 +34,8 @@ namespace UKMC.Plugin
         /// <summary>Highest protocol version this client speaks.</summary>
         public const ushort ProtocolMax = 1;
 
-        /// <summary>Minimum gap between `state` messages.</summary>
-        public const int StateIntervalMs = 10;
+        /// <summary>Minimum gap between `state` messages (0 = every frame).</summary>
+        public const int StateIntervalMs = 0;
 
         /// <summary>Minimum gap between `hud` messages.</summary>
         public const int HudIntervalMs = 250;
@@ -56,6 +56,13 @@ namespace UKMC.Plugin
         private volatile bool connected;
         private volatile bool closed;
         private volatile bool v1Mode;
+        private int appliedInputs;
+
+        /// <summary>Input snapshots handed to the feeder this session.</summary>
+        public int AppliedInputs
+        {
+            get { return this.appliedInputs; }
+        }
         private volatile int worldId;
         private TcpClient client;
         private NetworkStream stream;
@@ -288,7 +295,7 @@ namespace UKMC.Plugin
 
         private void SendState(uint world, long now)
         {
-            if (now < this.nextStateMs)
+            if (!this.v1Mode || now < this.nextStateMs)
             {
                 return;
             }
@@ -315,6 +322,15 @@ namespace UKMC.Plugin
             state.Seq = this.stateSeq;
             this.Send(state);
             Interlocked.Increment(ref this.statesSent);
+        }
+
+        /// <summary>Tell the mod this game's pause state changed.</summary>
+        public void SendPause(bool paused)
+        {
+            this.Send(new Pause
+            {
+                Paused = paused,
+            });
         }
 
         private void SendHud(long now)
@@ -627,6 +643,7 @@ namespace UKMC.Plugin
                 if (this.focus.AcceptsInput && this.v1Mode)
                 {
                     this.feeder.Apply(input);
+                    this.appliedInputs++;
                 }
 
                 return;
@@ -659,6 +676,13 @@ namespace UKMC.Plugin
             if (pointer != null)
             {
                 this.feeder.SetPointerVisible(pointer.Visible && this.focus.PointerVisible);
+                return;
+            }
+
+            var pause = message as Pause;
+            if (pause != null)
+            {
+                this.listener.OnPause(pause);
                 return;
             }
 

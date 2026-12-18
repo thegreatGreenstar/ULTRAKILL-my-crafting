@@ -179,9 +179,11 @@ impl Input {
         let Some(action) = action_for(event.mapping) else {
             return Flow::Continue;
         };
-        if !cancels_vanilla(event.mapping) {
-            // Movement still moves the player in the world; the action is
-            // forwarded to ULTRAKILL from `input_key` regardless.
+        let driving = crate::puppet::Puppet::driving(link, settings);
+        if !cancels_vanilla(event.mapping, driving) {
+            // Movement still moves the player in the world while V1 is not
+            // driving (for example in Minecraft-camera test mode); the action
+            // is forwarded to ULTRAKILL regardless.
             let mut state = self.state.lock().unwrap();
             set_held(&mut state.held, action, event.pressed);
             if state.active {
@@ -282,10 +284,21 @@ impl Input {
         Flow::Cancel
     }
 
-    pub fn movement_input(&self, _event: &mut MovementInputEvent, _settings: &Settings) {
-        // Movement stays vanilla in V1 mode: the player walks the Minecraft
-        // world while the same actions go to ULTRAKILL. A V1-following camera
-        // replaces this when the world mapping lands (#26).
+    pub fn movement_input(&self, event: &mut MovementInputEvent, link: &Link, settings: &Settings) {
+        if !crate::puppet::Puppet::driving(link, settings) {
+            return;
+        }
+        // V1 drives the body while active, so vanilla movement must not
+        // compete with the puppet mirror or trigger client-side jump/sneak.
+        event.forward = 0.0;
+        event.strafe = 0.0;
+        event.jump = false;
+        event.sneak = false;
+        event.sprint = false;
+        event.forward_key = false;
+        event.backward_key = false;
+        event.left_key = false;
+        event.right_key = false;
     }
 
     /// Escape leaves V1 (so the pause menu is reachable), and the inventory key
@@ -397,20 +410,21 @@ pub(crate) fn play_surface(playing: bool, our_screen: bool) -> bool {
     playing || our_screen
 }
 
-/// Whether V1 mode takes the key away from vanilla. Movement keys stay with
-/// the player so the world remains walkable; combat and weapon keys go to
-/// ULTRAKILL only.
-fn cancels_vanilla(mapping: &str) -> bool {
-    !matches!(
-        mapping,
-        "key.forward"
-            | "key.back"
-            | "key.left"
-            | "key.right"
-            | "key.jump"
-            | "key.sneak"
-            | "key.sprint"
-    )
+/// Whether V1 mode takes the key away from vanilla. Combat and weapon keys go
+/// to ULTRAKILL only; movement keys are also cancelled while V1 drives the
+/// body, and stay with vanilla only when V1 is not driving.
+fn cancels_vanilla(mapping: &str, driving: bool) -> bool {
+    driving
+        || !matches!(
+            mapping,
+            "key.forward"
+                | "key.back"
+                | "key.left"
+                | "key.right"
+                | "key.jump"
+                | "key.sneak"
+                | "key.sprint"
+        )
 }
 
 /// The action of one of the mod's own registered key mappings.
@@ -500,11 +514,13 @@ mod tests {
     }
 
     #[test]
-    fn movement_keys_stay_with_vanilla() {
-        assert!(!cancels_vanilla("key.forward"));
-        assert!(!cancels_vanilla("key.jump"));
-        assert!(cancels_vanilla("key.attack"));
-        assert!(cancels_vanilla("key.hotbar.1"));
+    fn movement_keys_cancel_only_while_v1_drives() {
+        assert!(!cancels_vanilla("key.forward", false));
+        assert!(!cancels_vanilla("key.jump", false));
+        assert!(cancels_vanilla("key.forward", true));
+        assert!(cancels_vanilla("key.jump", true));
+        assert!(cancels_vanilla("key.attack", false));
+        assert!(cancels_vanilla("key.hotbar.1", false));
     }
 
     #[test]

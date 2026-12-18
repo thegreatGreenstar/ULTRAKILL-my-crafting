@@ -33,6 +33,17 @@ namespace UKMC.Plugin.BepInEx
         private Mouse mouse;
         private bool started;
         private bool warned;
+        private readonly List<InputDevice> switchedOff = new List<InputDevice>();
+        private bool physicalOff;
+        private volatile bool active;
+        private volatile bool releasePending;
+        private int updates;
+
+        /// <summary>How many times the queued device state was flushed.</summary>
+        public int Updates
+        {
+            get { return this.updates; }
+        }
 
         /// <summary>
         /// Add the virtual devices once the game's Input System is up.
@@ -127,6 +138,74 @@ namespace UKMC.Plugin.BepInEx
             }
         }
 
+        /// <summary>
+        /// Turn the real keyboard and mouse off while V1 drives: the game's
+        /// bindings resolve to them otherwise and the virtual devices are
+        /// never read. Upstream does the same (InputFeeder.cs, "the real ones
+        /// would double up whatever Minecraft forwards").
+        /// </summary>
+        public void SetPhysicalOff(bool off)
+        {
+            if (off == this.physicalOff || !this.started)
+            {
+                return;
+            }
+
+            if (off)
+            {
+                foreach (InputDevice device in InputSystem.devices)
+                {
+                    if ((device is Keyboard || device is Mouse)
+                        && device != this.keyboard
+                        && device != this.mouse
+                        && device.enabled)
+                    {
+                        InputSystem.DisableDevice(device);
+                        this.switchedOff.Add(device);
+                    }
+                }
+
+                this.keyboard.MakeCurrent();
+                this.mouse.MakeCurrent();
+                this.physicalOff = true;
+            }
+            else
+            {
+                foreach (InputDevice device in this.switchedOff)
+                {
+                    if (device.added)
+                    {
+                        InputSystem.EnableDevice(device);
+                        device.MakeCurrent();
+                    }
+                }
+
+                this.switchedOff.Clear();
+                this.physicalOff = false;
+            }
+        }
+
+        /// <summary>
+        /// Only queue virtual keyboard and mouse state while V1 mode is
+        /// actively receiving forwarded input. Leaving the virtual devices
+        /// quiet otherwise keeps ULTRAKILL's own menus and window responsive
+        /// to the player's real keyboard and mouse.
+        /// </summary>
+        public void SetActive(bool isActive)
+        {
+            if (isActive == this.active)
+            {
+                return;
+            }
+
+            this.active = isActive;
+            if (!isActive)
+            {
+                this.ReleaseAll();
+                this.releasePending = true;
+            }
+        }
+
         public void ReleaseAll()
         {
             lock (this.gate)
@@ -151,6 +230,7 @@ namespace UKMC.Plugin.BepInEx
                 return;
             }
 
+            this.SetPhysicalOff(false);
             InputSystem.onBeforeUpdate -= this.OnBeforeUpdate;
             if (this.keyboard != null && this.keyboard.added)
             {
@@ -176,37 +256,62 @@ namespace UKMC.Plugin.BepInEx
 
         private void OnBeforeUpdate()
         {
+            this.updates++;
             if (Cursor.visible != this.pointerVisible)
             {
                 Cursor.visible = this.pointerVisible;
             }
 
-            Key[] held;
+            bool flushRelease = false;
+            if (!this.active)
+            {
+                if (!this.releasePending)
+                {
+                    return;
+                }
+
+                this.releasePending = false;
+                flushRelease = true;
+            }
+
+            var keyState = default(KeyboardState);
             ushort mask;
             Vector2 delta;
             int scroll;
-            lock (this.gate)
+            if (flushRelease)
             {
-                held = new Key[this.keys.Count];
-                this.keys.CopyTo(held);
                 mask = 0;
-                foreach (MouseButton button in this.buttons)
+                delta = Vector2.zero;
+                scroll = 0;
+            }
+            else
+            {
+                lock (this.gate)
                 {
-                    mask |= (ushort)(1 << (int)button);
-                }
+                    foreach (Key key in this.keys)
+                    {
+                        keyState.Set(key, true);
+                    }
 
-                // Minecraft reports pitch positive-down, Unity's mouse axis
-                // is up-positive, so the vertical delta is negated once here,
-                // as upstream's feeder does.
-                delta = new Vector2(this.look.x, -this.look.y);
-                this.look = Vector2.zero;
-                scroll = this.wheel;
-                this.wheel = 0;
+                    mask = 0;
+                    foreach (MouseButton button in this.buttons)
+                    {
+                        mask |= (ushort)(1 << (int)button);
+                    }
+
+                    // Minecraft reports pitch positive-down, Unity's mouse axis
+                    // is up-positive, so the vertical delta is negated once here,
+                    // as upstream's feeder does.
+                    delta = new Vector2(this.look.x, -this.look.y);
+                    this.look = Vector2.zero;
+                    scroll = this.wheel;
+                    this.wheel = 0;
+                }
             }
 
             if (this.keyboard != null && this.keyboard.added)
             {
-                InputSystem.QueueStateEvent(this.keyboard, new KeyboardState(held));
+                InputSystem.QueueStateEvent(this.keyboard, keyState);
             }
 
             if (this.mouse != null && this.mouse.added)
@@ -227,6 +332,9 @@ namespace UKMC.Plugin.BepInEx
             }
         }
 
+        // TODO(#57): Refresh bindings from ULTRAKILL's InputManager on scene
+        // load and menu close instead of falling back to hardcoded defaults,
+        // and keep OnBeforeUpdate allocation-free using KeyboardState.Set.
         private void ApplyAction(Action action)
         {
             switch (action)

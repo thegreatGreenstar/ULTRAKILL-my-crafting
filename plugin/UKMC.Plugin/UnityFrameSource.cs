@@ -23,10 +23,17 @@ namespace UKMC.Plugin.BepInEx
     /// arrive in a callback, so the main thread never waits for the GPU. Only
     /// one request is in flight at a time, because the texture must not change
     /// while it is being read.
+    ///
+    /// TODO(#55): When adding main-camera effects (muzzle flashes, beams,
+    /// coins, explosions), do NOT re-enable full Main Camera rendering in
+    /// Plugin.SyncHiddenMainCamera: culling the hidden world doubles ULTRAKILL
+    /// FPS. Capture effect layers with a dedicated transparent camera or mask
+    /// out static environment layers, and stay within Horizon's 1024 px / 4 MiB
+    /// dynamic texture budget.
     /// </summary>
     internal sealed class UnityFrameSource : MonoBehaviour
     {
-        private const float IntervalSeconds = 1f / 30f;
+        private const float IntervalSeconds = 1f / 60f;
 
         private LinkClient link;
         private Camera camera;
@@ -60,7 +67,10 @@ namespace UKMC.Plugin.BepInEx
 
             source.link = link;
             source.camera = controller.cam;
-            source.viewSource = FindViewCamera();
+            if (source.viewSource == null)
+            {
+                source.viewSource = FindViewCamera();
+            }
         }
 
         /// <summary>The camera that renders only the weapon and arm layer.</summary>
@@ -108,12 +118,21 @@ namespace UKMC.Plugin.BepInEx
                 this.LogScene();
             }
 
+            if (!this.link.V1Mode)
+            {
+                return;
+            }
+
             if (Time.unscaledTime < this.nextCapture)
             {
                 return;
             }
 
-            this.nextCapture = Time.unscaledTime + IntervalSeconds;
+            int activeTarget = Application.targetFrameRate;
+            float interval = activeTarget > 0 && activeTarget < 60
+                ? 1f / activeTarget
+                : IntervalSeconds;
+            this.nextCapture = Time.unscaledTime + interval;
 
             FrameLimits limits;
             try
@@ -233,21 +252,26 @@ namespace UKMC.Plugin.BepInEx
                     + " fps over " + elapsed.ToString("0.0") + " s");
             }
 
-            int opaque = 0;
-            for (int i = 3; i < pixels.Length; i += 4 * 256)
-            {
-                if (pixels[i] != 0)
-                {
-                    opaque++;
-                }
-            }
-
             if (!this.started)
             {
+                int opaque = 0;
+                for (int i = 3; i < pixels.Length; i += 4 * 256)
+                {
+                    if (pixels[i] != 0)
+                    {
+                        opaque++;
+                    }
+                }
+
                 this.started = true;
                 UkmcPlugin.Log.LogInfo(
                     "viewmodel capture started " + width + "x" + height
                     + " sampledAlpha=" + opaque);
+            }
+
+            if (this.link == null || !this.link.Connected || this.link.FrameLimits == null)
+            {
+                return;
             }
 
             var planes = new List<FramePlane>(1)

@@ -319,3 +319,54 @@ fn start_stop_restart_is_clean() {
     link.stop();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn check_ready_accepts_proton_zero_dev_when_ino_and_size_match() {
+    use super::check_ready;
+    use ukmc_protocol::ErrorCode;
+    use ukmc_protocol::message::{Mapping, Ready, Transport};
+
+    let session = "0123456789abcdef0123456789abcdef";
+    let ok_proton = Ready {
+        session: session.into(),
+        transport: Transport::Shm,
+        mapping: Some(Mapping {
+            dev: "0".into(),
+            ino: "432030".into(),
+            size: 7078400,
+        }),
+    };
+    assert!(check_ready(&ok_proton, session, Transport::Shm, 28, 432030, 7078400).is_ok());
+
+    let bad_ino = Ready {
+        session: session.into(),
+        transport: Transport::Shm,
+        mapping: Some(Mapping {
+            dev: "0".into(),
+            ino: "999999".into(),
+            size: 7078400,
+        }),
+    };
+    assert_eq!(
+        check_ready(&bad_ino, session, Transport::Shm, 28, 432030, 7078400)
+            .unwrap_err()
+            .code,
+        ErrorCode::MappingMismatch
+    );
+
+    let bad_dev = Ready {
+        session: session.into(),
+        transport: Transport::Shm,
+        mapping: Some(Mapping {
+            dev: "99".into(),
+            ino: "432030".into(),
+            size: 7078400,
+        }),
+    };
+    assert_eq!(
+        check_ready(&bad_dev, session, Transport::Shm, 28, 432030, 7078400)
+            .unwrap_err()
+            .code,
+        ErrorCode::MappingMismatch
+    );
+}
