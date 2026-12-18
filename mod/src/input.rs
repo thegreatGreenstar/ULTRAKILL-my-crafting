@@ -182,8 +182,7 @@ impl Input {
         let driving = crate::puppet::Puppet::driving(link, settings);
         if !cancels_vanilla(event.mapping, driving) {
             // Movement still moves the player in the world while V1 is not
-            // driving (for example in Minecraft-camera test mode); the action
-            // is forwarded to ULTRAKILL regardless.
+            // driving; the action is forwarded to ULTRAKILL regardless.
             let mut state = self.state.lock().unwrap();
             set_held(&mut state.held, action, event.pressed);
             if state.active {
@@ -254,12 +253,6 @@ impl Input {
         link: &Link,
     ) -> Flow {
         if !settings.v1() || (event.xo == 0.0 && event.yo == 0.0) {
-            return Flow::Continue;
-        }
-        if settings.camera_from_minecraft() {
-            // The Minecraft camera owns the view in this test mode: its turn
-            // stays and no look is forwarded, so V1 does not turn from the
-            // mouse. The plugin snaps V1 to the player's rotation instead.
             return Flow::Continue;
         }
         if !crate::puppet::Puppet::driving(link, settings) {

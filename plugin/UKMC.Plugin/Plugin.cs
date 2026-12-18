@@ -68,7 +68,6 @@ namespace UKMC.Plugin.BepInEx
 
         private ConfigEntry<string> transport;
         private ConfigEntry<string> focusSource;
-        private ConfigEntry<bool> cameraFromMinecraft;
         private ConfigEntry<int> handshakeTimeoutMs;
         private ConfigEntry<int> reconnectDelayMs;
         private ConfigEntry<string> rendezvousDirectory;
@@ -507,16 +506,11 @@ namespace UKMC.Plugin.BepInEx
         }
 
         /// <summary>
-        /// Apply the Minecraft-owned camera after the game placed it.
+        /// Send state after the game placed the camera.
         /// Runs from the CameraController.LateUpdate postfix.
         /// </summary>
         internal static void FollowCamera()
         {
-            if (blockWorld != null && Instance != null && Instance.cameraFromMinecraft != null)
-            {
-                blockWorld.FollowMinecraftCamera(Instance.cameraFromMinecraft.Value);
-            }
-
             // Send state after CameraController.LateUpdate so the pose carries
             // this frame's updated camera position and look rotation.
             if (link != null)
@@ -840,11 +834,6 @@ namespace UKMC.Plugin.BepInEx
                 new ConfigDescription(
                     "Where focus comes from: mod uses the Horizon focus message, always forces input on.",
                     new AcceptableValueList<string>("mod", "always")));
-            this.cameraFromMinecraft = this.Config.Bind(
-                "Input",
-                "CameraFromMinecraft",
-                false,
-                "Test mode: let the Minecraft camera own the view and snap V1 to it. Must match the mod's Camera setting.");
             this.handshakeTimeoutMs = this.Config.Bind(
                 "Link",
                 "HandshakeTimeoutMs",

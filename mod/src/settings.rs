@@ -19,7 +19,7 @@ use crate::link::{Link, LinkStatus, Snapshot, TARGET};
 pub const DEFAULT_SENSITIVITY: f32 = 0.15;
 const MIN_SENSITIVITY: f32 = 0.05;
 const MAX_SENSITIVITY: f32 = 2.0;
-const ROWS: usize = 8;
+const ROWS: usize = 7;
 
 /// Which mod screen the player is looking at. Both use the same mod id, so the
 /// mod keeps the kind itself.
@@ -52,7 +52,6 @@ impl Screen {
 pub struct Settings {
     v1: AtomicBool,
     hud: AtomicBool,
-    camera_mc: AtomicBool,
     sensitivity_bits: AtomicU32,
     screen: AtomicU8,
     selected: AtomicUsize,
@@ -65,7 +64,6 @@ impl Default for Settings {
         Self {
             v1: AtomicBool::new(false),
             hud: AtomicBool::new(true),
-            camera_mc: AtomicBool::new(false),
             sensitivity_bits: AtomicU32::new(DEFAULT_SENSITIVITY.to_bits()),
             screen: AtomicU8::new(Screen::None.code()),
             selected: AtomicUsize::new(0),
@@ -96,18 +94,6 @@ impl Settings {
 
     pub fn set_hud(&self, hud: bool) {
         self.hud.store(hud, Ordering::Release);
-    }
-
-    /// Whether Minecraft's camera owns the view instead of V1's. Test
-    /// setting: the plugin has a matching config entry that must agree.
-    pub fn camera_from_minecraft(&self) -> bool {
-        self.camera_mc.load(Ordering::Acquire)
-    }
-
-    pub fn toggle_camera(&self) -> bool {
-        let next = !self.camera_from_minecraft();
-        self.camera_mc.store(next, Ordering::Release);
-        next
     }
 
     pub fn sensitivity(&self) -> f32 {
@@ -261,9 +247,6 @@ impl Settings {
             }
             1 => self.set_hud(!self.hud()),
             2 => self.adjust_sensitivity(1.0),
-            3 => {
-                self.toggle_camera();
-            }
             _ => {}
         }
     }
@@ -290,14 +273,6 @@ impl Settings {
             format!("V1 mode: {}", on_off(self.v1())),
             format!("HUD overlay: {}", on_off(self.hud())),
             format!("Look sensitivity: {:.2}", self.sensitivity()),
-            format!(
-                "Camera: {}",
-                if self.camera_from_minecraft() {
-                    "Minecraft"
-                } else {
-                    "ULTRAKILL"
-                }
-            ),
             format!("Frame transport: {}", transport(snapshot)),
             "Keys: F7 V1/Steve, F6 settings".to_string(),
             "Picture: 1024x576, upscaled".to_string(),
@@ -310,7 +285,7 @@ impl Settings {
                 draw.fill([left + 4.0, y - 2.0, width - 8.0, row_height], 0x44ff_ffff);
             }
             let marker = if selected { "> " } else { "  " };
-            let color = if index < 4 { 0xffff_ffff } else { 0xffb0_b0b0 };
+            let color = if index < 3 { 0xffff_ffff } else { 0xffb0_b0b0 };
             draw.text(&format!("{marker}{row}"), [left + 8.0, y], color, true);
         }
         draw.text(

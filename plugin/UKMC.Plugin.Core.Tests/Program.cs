@@ -78,8 +78,10 @@ internal static class Program
         ArenaColliderTests.Register(Run);
         BlockMesherTests.Register(Run);
         BlockWorldTests.Register(Run);
+        ClipTrackerTests.Register(Run);
         FrameTests.Register(Run);
         FocusTests.Register(Run);
+        MoveWatchTests.Register(Run);
         LinkTests.Register(Run);
 
         Console.WriteLine(failures == 0

@@ -1358,14 +1358,27 @@ fn write_rendezvous(dir: &Path, rendezvous: &Rendezvous) -> Result<(), String> {
 }
 
 fn note(dir: &Path, line: &str) {
-    if let Ok(mut file) = OpenOptions::new()
+    note_file(dir, "lifecycle.log", line);
+}
+
+/// Append one line to a file log in the mod's runtime directory.
+fn note_file(dir: &Path, file: &str, line: &str) {
+    if let Ok(mut log) = OpenOptions::new()
         .create(true)
         .append(true)
         .mode(0o600)
-        .open(dir.join("lifecycle.log"))
+        .open(dir.join(file))
     {
-        let _ = writeln!(file, "{} {line}", now_ms());
+        let _ = writeln!(log, "{} {line}", now_ms());
     }
+}
+
+/// Append a diagnostic line to clip.log. Horizon 7ec3f5b does not surface
+/// native `log` lines, so a line that must be caught in a normal run is
+/// written to a file as well as through the log facade.
+pub(crate) fn note_clip(line: &str) {
+    let dir = PathBuf::from(format!("/dev/shm/ukmc-{}", effective_uid()));
+    note_file(&dir, "clip.log", line);
 }
 
 fn effective_uid() -> u32 {
